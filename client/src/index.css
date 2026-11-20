@@ -1,0 +1,104 @@
+@import "@fontsource/hind/400.css";
+@import "@fontsource/hind/500.css";
+@import "@fontsource/hind/600.css";
+@import "@fontsource/hind/700.css";
+@import "@fontsource/rozha-one/400.css";
+@import "tailwindcss";
+
+@theme {
+  --color-brand-50: #eef6f2;
+  --color-brand-100: #d7ebe1;
+  --color-brand-200: #acd6c2;
+  --color-brand-500: #138a65;
+  --color-brand-600: #0e7254;
+  --color-brand-700: #0b5c44; /* emerald: primary actions */
+  --color-brand-800: #084633;
+  --color-brand-900: #06382a;
+  --color-gold-300: #e6cd8f;
+  --color-gold-500: #c9a24a; /* gold: brand mark + focus only */
+  --color-gold-600: #a8832f;
+  --color-cream: #fafaf7;
+  --color-ink: #1c2421;
+  --color-sindoor: #b3261e; /* low / out of stock */
+  --font-sans: "Hind", system-ui, sans-serif;
+  --font-display: "Rozha One", Georgia, serif; /* wordmark only */
+}
+
+/* Base rules stay in the base layer so utility classes can override them. */
+@layer base {
+  html, body { background: var(--color-cream); color: var(--color-ink); }
+  body {
+    font-family: var(--font-sans);
+    font-size: 15px;
+    line-height: 1.5;
+    -webkit-tap-highlight-color: transparent;
+    font-variant-numeric: tabular-nums;
+    -webkit-font-smoothing: antialiased;
+  }
+  :focus-visible { outline: 2px solid var(--color-gold-500); outline-offset: 2px; }
+
+  /* Tailwind v4 resets buttons to the default cursor; clickable things should show a pointer. */
+  button:not(:disabled), [role="button"]:not([aria-disabled="true"]), select, summary,
+  label:has(> input[type="checkbox"]), label:has(> input[type="file"]), input[type="checkbox"], input[type="date"] { cursor: pointer; }
+  button:disabled { cursor: not-allowed; }
+
+  /* Checkbox in brand style */
+  input[type="checkbox"] {
+    appearance: none;
+    width: 1.125rem;
+    height: 1.125rem;
+    flex-shrink: 0;
+    border: 1.5px solid var(--color-stone-300);
+    border-radius: 0.3rem;
+    background: white center / 0.8rem no-repeat;
+    transition: background-color 120ms, border-color 120ms;
+  }
+  input[type="checkbox"]:hover { border-color: var(--color-brand-600); }
+  input[type="checkbox"]:checked {
+    border-color: var(--color-brand-700);
+    background-color: var(--color-brand-700);
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E");
+  }
+
+  /* Number fields: no spinner arrows (prices and quantities are typed or use +/- buttons) */
+  input[type="number"] { appearance: textfield; -moz-appearance: textfield; }
+  input[type="number"]::-webkit-inner-spin-button, input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+
+  /* Date fields: brand-tinted calendar icon */
+  input[type="date"]::-webkit-calendar-picker-indicator { opacity: 0.55; cursor: pointer; }
+  input[type="date"]::-webkit-calendar-picker-indicator:hover { opacity: 0.9; }
+
+  textarea { resize: vertical; }
+
+  /* Thin, quiet scrollbars everywhere */
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: var(--color-stone-300); border-radius: 9999px; border: 2px solid transparent; background-clip: padding-box; }
+  ::-webkit-scrollbar-thumb:hover { background-color: var(--color-stone-400); }
+  ::-webkit-scrollbar-button { display: none; }
+}
+
+/* Firefox has no ::-webkit-scrollbar; Chrome ignores the webkit styles when these are set, so scope them. */
+@supports not selector(::-webkit-scrollbar) {
+  * { scrollbar-width: thin; scrollbar-color: var(--color-stone-300) transparent; }
+}
+
+/* Modal forms: the submit button stays visible at the bottom while the form scrolls. */
+.modal-body button[type="submit"] {
+  position: sticky;
+  bottom: 0;
+  /* solid white strip below (covers the scroll padding) + soft fade above */
+  box-shadow: 0 20px 0 0 white, 0 10px 0 4px white, 0 -14px 14px -2px white;
+}
+
+/* Fabric swatch shown when a product has no photo: a faint weave over the product's colour. */
+.weave {
+  background-image:
+    repeating-linear-gradient(0deg, rgb(255 255 255 / 0.12) 0 1px, transparent 1px 4px),
+    repeating-linear-gradient(90deg, rgb(0 0 0 / 0.07) 0 1px, transparent 1px 4px);
+}
+
+/* The one orchestrated motion: the sale-complete check. */
+@keyframes pop { from { transform: scale(0.6); opacity: 0; } to { transform: none; opacity: 1; } }
+.pop { animation: pop 380ms cubic-bezier(0.2, 0.9, 0.3, 1.25) both; }
+@media (prefers-reduced-motion: reduce) { .pop { animation: none; } }

@@ -1,0 +1,20 @@
+{
+  "name": "arihant-inventory",
+  "private": true,
+  "scripts": {
+    "install:all": "npm install && npm install --prefix server && npm install --prefix client",
+    "dev": "concurrently -n server,client -c green,yellow \"npm run dev --prefix server\" \"npm run dev --prefix client\"",
+    "build": "npm run build --prefix client",
+    "start": "npm start --prefix server",
+    "seed": "npm run seed --prefix server",
+    "backup": "npm run backup --prefix server",
+    "test": "npm test --prefix server",
+    "render-build": "npm install --include=dev && npm install --prefix server --omit=dev && npm install --prefix client --include=dev && npm run build"
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.5"
+  },
+  "engines": {
+    "node": ">=22.12"
+  }
+}

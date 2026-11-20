@@ -1,0 +1,10 @@
+node_modules/
+.env
+dist/
+server/uploads/
+backups/
+*.log
+
+# Source documents kept local (not part of the code)
+Arihant_Inventory_System_Documentation.pdf
+WhatsApp Image *.jpeg

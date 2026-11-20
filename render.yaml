@@ -1,0 +1,20 @@
+# Render blueprint for a TEST deployment (free plan).
+# Free web services sleep after ~15 min idle and their disk is wiped on every deploy/restart,
+# so uploaded product photos will not survive. Fine for testing, not for the shop.
+services:
+  - type: web
+    name: arihant-inventory
+    runtime: node
+    plan: free
+    region: singapore # closest Render region to India
+    buildCommand: npm run render-build
+    startCommand: npm start
+    healthCheckPath: /api/v1/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: MONGODB_URI # full Atlas URI including the database name, e.g. ...mongodb.net/arihant
+        sync: false # entered in the Render dashboard, never committed
+      - key: JWT_SECRET
+        generateValue: true

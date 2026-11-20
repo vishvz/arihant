@@ -1,0 +1,45 @@
+# Arihant Inventory
+
+Inventory and quick-sale app for Arihant Saree & Blouse. React (Vite) client, Express + MongoDB server. See `PLAN.md` for the decisions behind it.
+
+## First-time setup
+
+```sh
+npm run install:all
+cp server/.env.example server/.env   # then fill in MONGODB_URI and JWT_SECRET
+npm run seed                         # creates admin + sales users and demo products (skips if users exist)
+```
+
+Atlas: allow your IP under **Network Access**.
+
+## Run
+
+| Command | What it does |
+|---|---|
+| `npm run dev` | Server on :4000 and Vite on :5173 with hot reload. Open http://localhost:5173 |
+| `npm run build && npm start` | Production mode: one server on :4000 serves the app and the API |
+| `npm test` | Acceptance tests against an in-memory MongoDB (never touches Atlas) |
+| `npm run backup` | Exports every collection + uploaded photos to `backups/<timestamp>/` |
+| `npm run restore --prefix server -- <backupDir> <dbName>` | Loads a backup into `<dbName>`. Overwriting the live DB needs `--force` |
+
+Papa's phone on the same Wi-Fi: open `http://<this-PC's-IP>:4000` after `npm run build && npm start`.
+"Add to home screen" (PWA install) needs HTTPS, so it works after deployment, not on the LAN.
+
+## Seed logins (change them in Users)
+
+- Admin: `9000000001` / `admin123`
+- Sales (papa): `9000000002` / `papa123`
+
+## Starting fresh before launch
+
+The seed and test clicks leave demo data (sample products, INV-0001, PUR-0001). Before real use, delete the `arihant`
+database in Atlas (Browse Collections → drop database), run `npm run seed`, delete the demo products,
+then load real stock with **Products → Import Excel** (download the template there).
+
+## Notes
+
+- Money is stored as integer paise. Stock only changes through stock movements; every product's stock equals the
+  sum of its ledger rows.
+- Photos are stored in `server/uploads/` (not in git). Include that folder in backups.
+- Windows Smart App Control blocks rollup's native binary, so `client/package.json` overrides rollup with
+  `@rollup/wasm-node`.
