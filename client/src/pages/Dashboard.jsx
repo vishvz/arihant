@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom';
 import { AlertTriangle, ArrowDownRight, ArrowUpRight, CalendarDays, IndianRupee, Layers, Package, PackagePlus, Plus, ShoppingBag } from 'lucide-react';
 import { rupees, useApi, startOfDay, fmtDateTime, MOVE_LABEL } from '../lib.js';
-import { Button, Card, Empty, ErrorText, Loading, PageHeader, Stat, StatStrip, Thumb } from '../ui.jsx';
+import { Button, Card, Empty, ErrorState, Loading, PageHeader, Stat, StatStrip, Thumb } from '../ui.jsx';
 import { useAuth } from '../App.jsx';
 
 export default function Dashboard() {
@@ -9,9 +9,9 @@ export default function Dashboard() {
   const now = new Date();
   const today = startOfDay().toISOString();
   const month = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
-  const { data, error, loading } = useApi(`/reports/dashboard?today=${encodeURIComponent(today)}&month=${encodeURIComponent(month)}`);
+  const { data, error, loading, reload } = useApi(`/reports/dashboard?today=${encodeURIComponent(today)}&month=${encodeURIComponent(month)}`);
   if (loading && !data) return <Loading />;
-  if (error) return <ErrorText>{error}</ErrorText>;
+  if (error) return <ErrorState message={error} onRetry={reload} />;
   const { stock, todaySales, monthSales, lowStock, recent } = data;
   return (
     <div className="space-y-6">
@@ -28,7 +28,7 @@ export default function Dashboard() {
         <Stat icon={AlertTriangle} label="Low stock" value={stock.low} tone={stock.low ? 'red' : 'brand'} />
       </StatStrip>
       <div className="grid items-start gap-6 lg:grid-cols-2">
-        <Card className="h-[26rem] overflow-y-auto">
+        <Card className="h-[26rem] min-w-0 overflow-y-auto">
           <div className="mb-3 flex items-center justify-between">
             <h2 className="text-base font-semibold text-stone-900">Running low</h2>
             <Link to="/products?lowStock=1" className="text-sm font-medium text-brand-700 hover:underline">See all</Link>
@@ -46,12 +46,12 @@ export default function Dashboard() {
           )}
         </Card>
         {/* Fixed height: the list scrolls inside the card instead of growing the page. */}
-        <Card className="flex h-[26rem] flex-col p-0">
+        <Card className="flex h-[26rem] min-w-0 flex-col p-0">
           <div className="flex shrink-0 items-center justify-between border-b border-stone-100 px-5 py-3.5">
             <h2 className="text-base font-semibold text-stone-900">Recent stock activity</h2>
             <span className="text-xs text-stone-500">Last {recent.length} changes</span>
           </div>
-          {recent.length === 0 ? <Empty>No stock changes yet.</Empty> : (
+          {recent.length === 0 ? <Empty title="No stock changes yet">Sales, purchases and adjustments will appear here.</Empty> : (
             <ul className="min-h-0 flex-1 divide-y divide-stone-100 overflow-y-auto overscroll-contain">
               {recent.map((m) => (
                 <li key={m._id} className="flex items-center gap-3 px-5 py-2.5">

@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { KeyRound, UserPlus } from 'lucide-react';
+import { KeyRound, Pencil, UserPlus } from 'lucide-react';
 import { api, useApi } from '../lib.js';
-import { Badge, Button, ErrorText, Field, Input, Loading, Modal, PageHeader, Select, Table, Td, useAction } from '../ui.jsx';
+import { Badge, Button, ErrorState, ErrorText, Field, Input, Modal, PageHeader, Select, Table, TableSkeleton, Td, useAction, useConfirm, useToast } from '../ui.jsx';
 import { useAuth } from '../App.jsx';
 
 export default function Users() {
@@ -9,8 +9,17 @@ export default function Users() {
   const { data, error, loading, reload } = useApi('/users');
   const [editing, setEditing] = useState(null);
   const [changingOwn, setChangingOwn] = useState(false);
+  const toast = useToast();
+  const confirm = useConfirm();
   const toggle = async (u) => {
-    await api(`/users/${u._id}`, { method: 'PATCH', body: { isActive: !u.isActive } }).catch((e) => alert(e.message));
+    if (u.isActive && !(await confirm({
+      title: `Disable ${u.name}?`, body: `${u.username} will be signed out and cannot log in until you enable the account again. Their past sales stay as they are.`,
+      confirmLabel: 'Disable login', danger: true,
+    }))) return;
+    try {
+      await api(`/users/${u._id}`, { method: 'PATCH', body: { isActive: !u.isActive } });
+      toast(u.isActive ? `${u.name} can no longer sign in` : `${u.name} can sign in again`);
+    } catch (e) { toast(e.message, 'error'); }
     reload();
   };
   return (
@@ -19,18 +28,19 @@ export default function Users() {
         <Button variant="outline" icon={KeyRound} onClick={() => setChangingOwn(true)}>Change my password</Button>
         <Button icon={UserPlus} onClick={() => setEditing({})}>Add user</Button>
       </PageHeader>
-      <ErrorText>{error}</ErrorText>
-      {loading && !data ? <Loading /> : (
-        <Table head={['Name', 'Username', 'Role', 'Status', '']}>
+      {error ? <ErrorState message={error} onRetry={reload} /> : loading && !data ? <TableSkeleton rows={2} cols={4} /> : (
+        <Table head={['Name', 'Mobile / username', 'Role', 'Status', '']}>
           {data?.map((u) => (
             <tr key={u._id}>
-              <Td className="font-medium">{u.name}</Td>
-              <Td>{u.username}</Td>
-              <Td><Badge tone={u.role === 'ADMIN' ? 'gold' : 'green'}>{u.role === 'ADMIN' ? 'Admin' : 'Sales operator'}</Badge></Td>
-              <Td>{u.isActive ? 'Active' : <Badge tone="red">Disabled</Badge>}</Td>
-              <Td className="space-x-3 whitespace-nowrap text-sm">
-                <button type="button" className="text-brand-700 underline" onClick={() => setEditing(u)}>Edit / reset password</button>
-                {u._id !== me._id && <button type="button" className="text-stone-600 underline" onClick={() => toggle(u)}>{u.isActive ? 'Disable' : 'Enable'}</button>}
+              <Td className="whitespace-nowrap font-medium">{u.name}{u._id === me._id && <span className="ml-2 text-xs font-normal text-stone-500">(you)</span>}</Td>
+              <Td className="whitespace-nowrap text-stone-600">{u.username}</Td>
+              <Td className="whitespace-nowrap"><Badge tone={u.role === 'ADMIN' ? 'gold' : 'green'}>{u.role === 'ADMIN' ? 'Admin, full access' : 'Sales, Quick Sale only'}</Badge></Td>
+              <Td>{u.isActive ? <Badge tone="green">Active</Badge> : <Badge tone="red">Disabled</Badge>}</Td>
+              <Td className="whitespace-nowrap text-right">
+                <div className="inline-flex gap-1">
+                  <Button variant="ghost" icon={Pencil} onClick={() => setEditing(u)}>Edit</Button>
+                  {u._id !== me._id && <Button variant={u.isActive ? 'dangerGhost' : 'outline'} onClick={() => toggle(u)}>{u.isActive ? 'Disable' : 'Enable'}</Button>}
+                </div>
               </Td>
             </tr>
           ))}
@@ -45,6 +55,7 @@ export default function Users() {
 function UserModal({ user, onClose, onDone }) {
   const [form, setForm] = useState({ name: user.name || '', username: user.username || '', role: user.role || 'SALES', password: '' });
   const { busy, error, run } = useAction();
+  const toast = useToast();
   const submit = (e) => {
     e.preventDefault();
     run(async () => {
@@ -52,26 +63,27 @@ function UserModal({ user, onClose, onDone }) {
       if (form.password) body.password = form.password;
       if (user._id) await api(`/users/${user._id}`, { method: 'PATCH', body });
       else await api('/users', { method: 'POST', body: { ...body, password: form.password } });
+      toast(user._id ? (form.password ? `${form.name} saved; new password is set` : `${form.name} saved`) : `${form.name} can now sign in`);
       onDone();
       onClose();
     });
   };
   return (
     <Modal title={user._id ? `Edit ${user.name}` : 'Add user'} onClose={onClose}>
-      <form onSubmit={submit} className="space-y-3">
-        <Field label="Name"><Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required /></Field>
-        <Field label="Username (mobile number)"><Input inputMode="tel" value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} required minLength={3} /></Field>
+      <form onSubmit={submit} className="space-y-4">
+        <Field label="Name" required><Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required /></Field>
+        <Field label="Mobile number" required hint="Used to sign in"><Input inputMode="tel" value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} required minLength={3} /></Field>
         <Field label="Role">
           <Select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}>
             <option value="SALES">Sales operator (Quick Sale only)</option>
             <option value="ADMIN">Admin (full access)</option>
           </Select>
         </Field>
-        <Field label={user._id ? 'New password (leave blank to keep)' : 'Password'}>
+        <Field label={user._id ? 'New password' : 'Password'} required={!user._id} hint={user._id ? 'Leave blank to keep the current password. At least 6 characters.' : 'At least 6 characters. Share it with them in person.'}>
           <Input type="text" autoComplete="new-password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} required={!user._id} minLength={6} />
         </Field>
         <ErrorText>{error}</ErrorText>
-        <Button type="submit" disabled={busy} className="w-full">{busy ? 'Saving…' : 'Save'}</Button>
+        <Button type="submit" disabled={busy} className="w-full">{busy ? 'Saving…' : user._id ? 'Save changes' : 'Add user'}</Button>
       </form>
     </Modal>
   );

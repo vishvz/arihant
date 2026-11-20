@@ -1,7 +1,7 @@
-import { Children, useEffect, useState } from 'react';
+import { Children, createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  ArrowDown, ArrowLeft, ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronsUpDown, FileSpreadsheet, ImagePlus, Inbox, Loader2, X,
+  AlertTriangle, ArrowDown, ArrowLeft, ArrowUp, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, ChevronsUpDown, FileSpreadsheet, ImagePlus, Inbox, Loader2, RotateCw, X, XCircle,
 } from 'lucide-react';
 import * as RSelect from '@radix-ui/react-select';
 import { uploadFile } from './lib.js';
@@ -11,7 +11,9 @@ const btn = {
   dark: 'bg-brand-900 text-white shadow-sm hover:bg-brand-800',
   outline: 'bg-white text-stone-700 ring-1 ring-inset ring-stone-300 hover:bg-stone-50',
   danger: 'bg-white text-sindoor ring-1 ring-inset ring-red-200 hover:bg-red-50',
+  dangerSolid: 'bg-sindoor text-white shadow-sm hover:bg-red-800',
   ghost: 'text-stone-700 hover:bg-stone-100',
+  dangerGhost: 'text-sindoor hover:bg-red-50',
 };
 // `icon` takes a lucide component, e.g. icon={Plus}
 export function Button({ variant = 'primary', className = '', to, icon: Icon, children, ...props }) {
@@ -76,10 +78,12 @@ export function Select({ className = '', value, onChange, children, required, di
 }
 export const Textarea = ({ className = '', ...p }) => <textarea className={`${field} py-2 ${className}`} rows={2} {...p} />;
 
-export function Field({ label, hint, children, className = '' }) {
+export function Field({ label, hint, required, children, className = '' }) {
   return (
     <label className={`block ${className}`}>
-      <span className="mb-1.5 block text-sm font-medium text-stone-700">{label}</span>
+      <span className="mb-1.5 block text-sm font-medium text-stone-700">
+        {label}{required && <span className="ml-0.5 text-sindoor" aria-hidden="true">*</span>}
+      </span>
       {children}
       {hint && <span className="mt-1 block text-xs text-stone-500">{hint}</span>}
     </label>
@@ -115,6 +119,10 @@ export const Badge = ({ tone = 'gray', children }) => (
 export const STATUS_TONE = {
   ORDERED: 'gray', IN_TRANSIT: 'blue', PARTIAL: 'gold', RECEIVED: 'green', CANCELLED: 'red', COMPLETED: 'green',
 };
+export const STATUS_LABEL = {
+  ORDERED: 'Ordered', IN_TRANSIT: 'In transit', PARTIAL: 'Partly received', RECEIVED: 'Received', CANCELLED: 'Cancelled', COMPLETED: 'Completed',
+};
+export const StatusBadge = ({ status }) => <Badge tone={STATUS_TONE[status]}>{STATUS_LABEL[status] || status}</Badge>;
 
 // `back` = { to, label }: square back button left of the title on sub-pages (label = tooltip + accessible name).
 export function PageHeader({ title, subtitle, back, children }) {
@@ -145,9 +153,63 @@ export const ErrorText = ({ children }) => (children ? <div role="alert" classNa
 export const Loading = () => (
   <div className="flex items-center justify-center gap-2 py-12 text-sm text-stone-500"><Loader2 size={16} className="animate-spin" aria-hidden="true" />Loading…</div>
 );
-export const Empty = ({ children }) => (
-  <div className="flex flex-col items-center gap-2 py-12 text-center text-sm text-stone-500"><Inbox size={28} strokeWidth={1.5} className="text-stone-300" aria-hidden="true" />{children}</div>
+// Empty state: what is missing, and the action that fills it.
+export function Empty({ title, children, action, icon: Icon = Inbox, className = '' }) {
+  return (
+    <div className={`flex flex-col items-center px-4 py-12 text-center ${className}`}>
+      <span className="mb-3 grid h-11 w-11 place-items-center rounded-full bg-stone-100 text-stone-400" aria-hidden="true"><Icon size={22} strokeWidth={1.75} /></span>
+      {title && <p className="font-medium text-stone-900">{title}</p>}
+      {children && <p className="mt-1 max-w-sm text-sm text-stone-500">{children}</p>}
+      {action && <div className="mt-4">{action}</div>}
+    </div>
+  );
+}
+
+// Failed load: say what failed and offer a retry instead of a dead end.
+export function ErrorState({ message, onRetry }) {
+  return (
+    <div role="alert" className="flex flex-col items-center rounded-xl border border-red-200 bg-red-50/60 px-4 py-10 text-center">
+      <AlertTriangle size={22} className="mb-2 text-sindoor" aria-hidden="true" />
+      <p className="font-medium text-stone-900">This page didn&rsquo;t load</p>
+      <p className="mt-1 max-w-sm text-sm text-stone-600">{message}</p>
+      {onRetry && <Button variant="outline" icon={RotateCw} className="mt-4" onClick={onRetry}>Try again</Button>}
+    </div>
+  );
+}
+
+// Placeholder rows shaped like the table, so the page does not jump when data arrives.
+export function TableSkeleton({ rows = 6, cols = 5 }) {
+  return (
+    <div className="overflow-hidden rounded-xl border border-stone-200/80 bg-white shadow-xs" aria-busy="true" aria-label="Loading">
+      <div className="h-10 border-b border-stone-200 bg-stone-50/80" />
+      {Array.from({ length: rows }, (_, r) => (
+        <div key={r} className="flex items-center gap-6 border-b border-stone-100 px-4 py-4 last:border-0">
+          {Array.from({ length: cols }, (_, c) => (
+            <div key={c} className="h-3 animate-pulse rounded bg-stone-200/70" style={{ width: c === 0 ? '28%' : `${10 + ((r + c) % 3) * 4}%` }} />
+          ))}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// One consistent home for search + filters above a list.
+export const Toolbar = ({ children, className = '' }) => (
+  <div className={`mb-4 flex flex-wrap items-end gap-3 rounded-xl border border-stone-200/80 bg-white p-3 shadow-xs ${className}`}>{children}</div>
 );
+
+// Groups related form fields under a short heading (stacked on mobile, side by side on desktop).
+export function FormSection({ title, description, children }) {
+  return (
+    <section className="grid gap-x-8 gap-y-4 border-b border-stone-200/80 py-6 first:pt-0 last:border-0 lg:grid-cols-[14rem_1fr]">
+      <div>
+        <h2 className="text-sm font-semibold text-stone-900">{title}</h2>
+        {description && <p className="mt-1 text-sm text-stone-500">{description}</p>}
+      </div>
+      <div className="grid content-start gap-4 sm:grid-cols-2">{children}</div>
+    </section>
+  );
+}
 
 export function Modal({ title, onClose, children, wide }) {
   useEffect(() => {
@@ -264,6 +326,50 @@ export function Thumb({ src, alt, colour, className = 'h-10 w-10' }) {
   return src
     ? <img src={src} alt={alt} loading="lazy" className={`${className} shrink-0 rounded-lg object-cover`} />
     : <div role="img" aria-label={colour ? `${colour} fabric, no photo` : 'No photo'} className={`${className} weave shrink-0 rounded-lg`} style={{ backgroundColor: swatchFor(colour) }} />;
+}
+
+// --- Feedback: toasts and confirmation dialogs (one provider, mounted in App) ---
+const FeedbackContext = createContext(null);
+export const useToast = () => useContext(FeedbackContext).toast;
+export const useConfirm = () => useContext(FeedbackContext).confirm;
+
+export function FeedbackProvider({ children }) {
+  const [toasts, setToasts] = useState([]);
+  const [dialog, setDialog] = useState(null);
+  const seq = useRef(0);
+  const dismiss = useCallback((id) => setToasts((t) => t.filter((x) => x.id !== id)), []);
+  // toast('Payment saved') or toast('Upload failed', 'error')
+  const toast = useCallback((message, tone = 'success') => {
+    const id = ++seq.current;
+    setToasts((t) => [...t.slice(-2), { id, message, tone }]);
+    setTimeout(() => dismiss(id), tone === 'error' ? 6000 : 3500);
+  }, [dismiss]);
+  // await confirm({ title, body, confirmLabel, cancelLabel, danger }) resolves true / false
+  const confirm = useCallback((opts) => new Promise((resolve) => setDialog({ ...opts, resolve })), []);
+  const close = (answer) => { dialog?.resolve(answer); setDialog(null); };
+  return (
+    <FeedbackContext.Provider value={{ toast, confirm }}>
+      {children}
+      <div aria-live="polite" className="pointer-events-none fixed inset-x-3 top-3 z-[80] flex flex-col items-center gap-2 sm:inset-x-auto sm:right-5 sm:top-5 sm:items-end">
+        {toasts.map((t) => (
+          <div key={t.id} role={t.tone === 'error' ? 'alert' : 'status'} className="toast-in pointer-events-auto flex w-full max-w-sm items-start gap-2.5 rounded-xl border border-stone-200 bg-white px-4 py-3 text-sm shadow-lg shadow-stone-900/10">
+            {t.tone === 'error' ? <XCircle size={18} className="mt-px shrink-0 text-sindoor" aria-hidden="true" /> : <CheckCircle2 size={18} className="mt-px shrink-0 text-brand-600" aria-hidden="true" />}
+            <span className="flex-1 text-stone-800">{t.message}</span>
+            <button type="button" onClick={() => dismiss(t.id)} className="-mr-1 rounded p-0.5 text-stone-400 hover:text-stone-700" aria-label="Dismiss"><X size={15} /></button>
+          </div>
+        ))}
+      </div>
+      {dialog && (
+        <Modal title={dialog.title} onClose={() => close(false)}>
+          {dialog.body && <p className="text-sm text-stone-600">{dialog.body}</p>}
+          <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+            <Button variant="outline" onClick={() => close(false)}>{dialog.cancelLabel || 'Go back'}</Button>
+            <Button variant={dialog.danger ? 'dangerSolid' : 'primary'} onClick={() => close(true)} autoFocus>{dialog.confirmLabel || 'Confirm'}</Button>
+          </div>
+        </Modal>
+      )}
+    </FeedbackContext.Provider>
+  );
 }
 
 // Wraps a submit handler with busy + error state.

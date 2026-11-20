@@ -1,12 +1,12 @@
 import { Fragment, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { rupees, useApi, useListQuery, toInputDate, addDays, startOfDay, METHOD_LABEL } from '../lib.js';
-import { Card, ErrorText, ExportButton, Field, Input, Loading, Pagination, Empty, PageHeader, Stat, StatStrip, Table, Td } from '../ui.jsx';
+import { Card, ErrorState, ExportButton, Field, Input, Loading, Pagination, Empty, PageHeader, Stat, StatStrip, Table, TableSkeleton, Td, Toolbar } from '../ui.jsx';
 
 const PRESETS = {
-  today: () => [new Date(), new Date()],
-  week: () => [addDays(new Date(), -6), new Date()],
-  month: () => [new Date(new Date().getFullYear(), new Date().getMonth(), 1), new Date()],
+  Today: () => [new Date(), new Date()],
+  'Last 7 days': () => [addDays(new Date(), -6), new Date()],
+  'This month': () => [new Date(new Date().getFullYear(), new Date().getMonth(), 1), new Date()],
 };
 
 
@@ -22,20 +22,25 @@ export default function Reports() {
   const parties = useApi('/reports/parties');
   const preset = (k) => { const [f, t] = PRESETS[k](); setRange({ from: toInputDate(f), to: toInputDate(t) }); };
   const s = summary.data;
+  const active = Object.keys(PRESETS).find((k) => { const [f, t] = PRESETS[k](); return toInputDate(f) === range.from && toInputDate(t) === range.to; });
 
   return (
     <div className="space-y-6">
-      <PageHeader title="Reports" />
-      <div className="flex flex-wrap items-end gap-2">
-        {Object.keys(PRESETS).map((k) => (
-          <button key={k} type="button" onClick={() => preset(k)} className="h-10 rounded-lg bg-white px-3 text-sm font-medium text-stone-700 ring-1 ring-inset ring-stone-300 hover:bg-stone-50">{k === 'week' ? 'Last 7 days' : k === 'month' ? 'This month' : 'Today'}</button>
-        ))}
-        <Field label="From"><Input type="date" value={range.from} onChange={(e) => setRange({ ...range, from: e.target.value })} /></Field>
-        <Field label="To"><Input type="date" value={range.to} onChange={(e) => setRange({ ...range, to: e.target.value })} /></Field>
-      </div>
+      <PageHeader title="Reports" subtitle="Sales, money and stock for the period you pick. Stock and balances are as of now." />
+      <Toolbar className="mb-0">
+        <div className="flex w-full flex-wrap gap-1 sm:w-auto" role="group" aria-label="Date range">
+          {Object.keys(PRESETS).map((k) => (
+            <button
+              key={k} type="button" aria-pressed={active === k} onClick={() => preset(k)}
+              className={`h-10 rounded-lg px-3 text-sm font-medium transition-colors ${active === k ? 'bg-brand-50 text-brand-800 ring-1 ring-inset ring-brand-200' : 'text-stone-600 hover:bg-stone-100'}`}
+            >{k}</button>
+          ))}
+        </div>
+        <Field label="From" className="w-[calc(50%-0.375rem)] sm:w-40"><Input type="date" value={range.from} onChange={(e) => setRange({ ...range, from: e.target.value })} /></Field>
+        <Field label="To" className="w-[calc(50%-0.375rem)] sm:w-40"><Input type="date" value={range.to} onChange={(e) => setRange({ ...range, to: e.target.value })} /></Field>
+      </Toolbar>
 
-      <ErrorText>{summary.error}</ErrorText>
-      {!s ? <Loading /> : (
+      {summary.error ? <ErrorState message={summary.error} onRetry={summary.reload} /> : !s ? <Loading /> : (
         <>
           <StatStrip className="grid-cols-2 md:grid-cols-4">
             <Stat label="Net sales" value={rupees(s.net)} sub={`Gross ${rupees(s.gross)} − returns ${rupees(s.returns)}`} />
@@ -64,7 +69,7 @@ export default function Reports() {
               <h2 className="text-base font-semibold text-stone-900">Product performance</h2>
               <ExportButton href={`/api/v1/reports/products?${qs}&format=xlsx`} />
             </div>
-            {perf.rows?.length === 0 ? <Card><Empty>No sales in this period.</Empty></Card> : (
+            {!perf.rows ? <TableSkeleton rows={4} cols={5} /> : perf.rows.length === 0 ? <Card className="p-0"><Empty title="No sales in this period">Pick a wider date range to see how products are selling.</Empty></Card> : (
               <Table
                 head={[{ label: 'SKU', key: 'sku' }, { label: 'Product', key: 'name' }, { label: 'Qty sold', key: 'qty', firstDir: 'desc' },
                   { label: 'Sales value', key: 'value', firstDir: 'desc' }, { label: 'Est. gross profit', key: 'profit', firstDir: 'desc' }]}

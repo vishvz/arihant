@@ -1,40 +1,54 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Check, PackageCheck, PackagePlus, Pencil, Search, Trash2, Truck, XCircle } from 'lucide-react';
+import { Check, ExternalLink, Loader2, PackageCheck, PackagePlus, Pencil, Search, Trash2, Truck, XCircle } from 'lucide-react';
 import { api, rupees, useApi, useListQuery, fmtDate, toInputDate } from '../lib.js';
-import { Badge, Button, Card, Empty, ErrorText, Field, FileButton, Input, Loading, MoneyInput, PageHeader, Pagination, Select, STATUS_TONE, Table, Td, Textarea, useAction } from '../ui.jsx';
+import {
+  Button, Card, Empty, ErrorState, ErrorText, Field, FileButton, FormSection, Input, Loading, MoneyInput, PageHeader, Pagination, Select,
+  STATUS_LABEL, StatusBadge, Table, TableSkeleton, Td, Textarea, Toolbar, useAction, useConfirm, useToast,
+} from '../ui.jsx';
 
 export function PurchaseList() {
   const [status, setStatus] = useState('');
   const list = useListQuery('/purchases', { status }, { sort: 'purchaseDate', dir: 'desc' });
-  const { rows, error, loading } = list;
+  const { rows, error, loading, reload } = list;
   return (
     <div>
-      <PageHeader title="Purchases">
+      <PageHeader title="Purchases" subtitle="Parcels ordered from suppliers and what has arrived">
         <Button to="/purchases/new" icon={PackagePlus}>New purchase</Button>
       </PageHeader>
-      <Select aria-label="Status" className="mb-4 max-w-[200px]" value={status} onChange={(e) => setStatus(e.target.value)}>
-        <option value="">All statuses</option>
-        {['ORDERED', 'IN_TRANSIT', 'PARTIAL', 'RECEIVED', 'CANCELLED'].map((s) => <option key={s} value={s}>{s.replace('_', ' ')}</option>)}
-      </Select>
-      <ErrorText>{error}</ErrorText>
-      {loading && !rows ? <Loading /> : rows?.length === 0 ? <Empty>No purchases yet.</Empty> : (
+      <Toolbar>
+        <Select aria-label="Status" className="w-full sm:w-52" value={status} onChange={(e) => setStatus(e.target.value)}>
+          <option value="">All statuses</option>
+          {Object.entries(STATUS_LABEL).filter(([k]) => k !== 'COMPLETED').map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+        </Select>
+      </Toolbar>
+      {error ? <ErrorState message={error} onRetry={reload} /> : loading && !rows ? <TableSkeleton cols={6} /> : rows?.length === 0 ? (
+        <Card className="p-0">
+          {status
+            ? <Empty title={`No ${STATUS_LABEL[status].toLowerCase()} purchases`} action={<Button variant="outline" onClick={() => setStatus('')}>Show all</Button>} />
+            : <Empty icon={Truck} title="No purchases yet" action={<Button to="/purchases/new" icon={PackagePlus}>New purchase</Button>}>Record a parcel when you order it from Surat, then receive it here when it arrives.</Empty>}
+        </Card>
+      ) : (
         <Table
-          head={[{ label: 'Date', key: 'purchaseDate', firstDir: 'desc' }, { label: 'Purchase', key: 'purchaseNumber', firstDir: 'desc' }, 'Supplier', 'Parcel / LR', 'Pieces',
+          head={[{ label: 'Date', key: 'purchaseDate', firstDir: 'desc' }, { label: 'Purchase', key: 'purchaseNumber', firstDir: 'desc' }, 'Supplier', 'Parcel / LR', 'Received',
             { label: 'Amount', key: 'totalAmount', firstDir: 'desc' }, { label: 'Status', key: 'status' }]}
           {...list.sortProps} footer={<Pagination {...list.pageProps} />}
         >
-          {rows?.map((p) => (
-            <tr key={p._id}>
-              <Td className="whitespace-nowrap">{fmtDate(p.purchaseDate)}</Td>
-              <Td><Link to={`/purchases/${p._id}`} className="font-medium text-stone-900 hover:text-brand-700">{p.purchaseNumber}</Link></Td>
-              <Td>{p.supplierId?.name}</Td>
-              <Td>{p.parcelNumber}</Td>
-              <Td>{p.items.reduce((s, i) => s + i.receivedQty, 0)} / {p.items.reduce((s, i) => s + i.orderedQty, 0)}</Td>
-              <Td>{rupees(p.totalAmount)}</Td>
-              <Td><Badge tone={STATUS_TONE[p.status]}>{p.status.replace('_', ' ')}</Badge></Td>
-            </tr>
-          ))}
+          {rows?.map((p) => {
+            const got = p.items.reduce((s, i) => s + i.receivedQty, 0);
+            const of = p.items.reduce((s, i) => s + i.orderedQty, 0);
+            return (
+              <tr key={p._id} className="transition-colors hover:bg-stone-50/70">
+                <Td className="whitespace-nowrap text-stone-600">{fmtDate(p.purchaseDate)}</Td>
+                <Td><Link to={`/purchases/${p._id}`} className="font-medium text-stone-900 hover:text-brand-700">{p.purchaseNumber}</Link></Td>
+                <Td className="whitespace-nowrap">{p.supplierId?.name}</Td>
+                <Td className="text-stone-600">{p.parcelNumber || <span className="text-stone-300">None</span>}</Td>
+                <Td className="whitespace-nowrap tabular-nums">{got} of {of}</Td>
+                <Td className="whitespace-nowrap font-medium">{rupees(p.totalAmount)}</Td>
+                <Td><StatusBadge status={p.status} /></Td>
+              </tr>
+            );
+          })}
         </Table>
       )}
     </div>
@@ -47,14 +61,15 @@ function ProductPicker({ onPick }) {
   return (
     <div className="relative">
       <Search size={16} className="pointer-events-none absolute left-3 top-[20px] -translate-y-1/2 text-stone-400" aria-hidden="true" />
-      <Input className="pl-9" aria-label="Add product line" placeholder="Search product by name or SKU to add a line…" value={q} onChange={(e) => setQ(e.target.value)} />
+      <Input type="search" className="pl-9" aria-label="Add product line" placeholder="Search a product by name or SKU to add it…" value={q} onChange={(e) => setQ(e.target.value)} />
       {q && data && (
-        <ul className="absolute z-10 mt-1 max-h-64 w-full overflow-y-auto rounded-lg border border-stone-200 bg-white shadow-lg">
-          {data.length === 0 && <li className="px-3 py-2 text-sm text-stone-500">No match. <Link to="/products/new" target="_blank" className="underline">Create product</Link></li>}
+        <ul className="absolute z-20 mt-1 max-h-64 w-full overflow-y-auto rounded-xl border border-stone-200 bg-white p-1 shadow-xl shadow-stone-900/10">
+          {data.length === 0 && <li className="px-3 py-2 text-sm text-stone-500">No match. <Link to="/products/new" target="_blank" className="font-medium text-brand-700 underline">Create the product</Link> in a new tab, then search again.</li>}
           {data.map((p) => (
             <li key={p._id}>
-              <button type="button" className="w-full px-3 py-2 text-left text-sm hover:bg-brand-50" onClick={() => { onPick(p); setQ(''); }}>
-                <b>{p.sku}</b> {p.name} <span className="text-stone-500">({p.stockQty} in stock)</span>
+              <button type="button" className="flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-sm hover:bg-brand-50" onClick={() => { onPick(p); setQ(''); }}>
+                <span><b className="font-medium">{p.sku}</b> <span className="text-stone-600">{p.name}</span></span>
+                <span className="shrink-0 text-xs text-stone-500">{p.stockQty} in stock</span>
               </button>
             </li>
           ))}
@@ -69,26 +84,31 @@ const blank = () => ({ supplierId: '', invoiceNo: '', parcelNumber: '', purchase
 export function PurchaseForm() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const toast = useToast();
   const [form, setForm] = useState(id ? null : blank());
+  const [loadError, setLoadError] = useState('');
   const suppliers = useApi('/suppliers');
   const { busy, error, setError, run } = useAction();
-  useEffect(() => {
-    if (!id) return;
+  const load = () => {
+    setLoadError('');
     api(`/purchases/${id}`).then((p) => setForm({
       ...p, supplierId: p.supplierId?._id, purchaseDate: toInputDate(p.purchaseDate),
       items: p.items.map((i) => ({ productId: i.productId, sku: i.sku, name: i.name, orderedQty: i.orderedQty, unitCost: i.unitCost })),
-    })).catch((e) => setError(e.message));
-  }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
-  if (!form) return error ? <ErrorText>{error}</ErrorText> : <Loading />;
+    })).catch((e) => setLoadError(e.message));
+  };
+  useEffect(() => { if (id) load(); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!form) return loadError ? <ErrorState message={loadError} onRetry={load} /> : <Loading />;
 
   const set = (k) => (e) => setForm({ ...form, [k]: e?.target ? e.target.value : e });
   const setLine = (i, k, v) => setForm({ ...form, items: form.items.map((l, j) => (j === i ? { ...l, [k]: v } : l)) });
   const goods = form.items.reduce((s, l) => s + (Number(l.orderedQty) || 0) * (Number(l.unitCost) || 0), 0);
-  const total = goods + (Number(form.transportCharges) || 0) + (Number(form.otherCharges) || 0);
+  const charges = (Number(form.transportCharges) || 0) + (Number(form.otherCharges) || 0);
+  const pieces = form.items.reduce((s, l) => s + (Number(l.orderedQty) || 0), 0);
+  const back = id ? `/purchases/${id}` : '/purchases';
 
   const submit = (e) => {
     e.preventDefault();
-    if (!form.items.length) return setError('Add at least one product line');
+    if (!form.items.length) return setError('Add at least one product to the purchase');
     run(async () => {
       const body = {
         supplierId: form.supplierId, invoiceNo: form.invoiceNo, parcelNumber: form.parcelNumber,
@@ -98,68 +118,88 @@ export function PurchaseForm() {
         items: form.items.map((l) => ({ productId: l.productId, orderedQty: Number(l.orderedQty), unitCost: Number(l.unitCost) || 0 })),
       };
       const saved = id ? await api(`/purchases/${id}`, { method: 'PATCH', body }) : await api('/purchases', { method: 'POST', body });
+      toast(id ? 'Purchase saved' : `Purchase ${saved.purchaseNumber} created`);
       navigate(`/purchases/${saved._id}`);
     });
   };
 
   return (
-    <form onSubmit={submit} className="space-y-4">
-      <PageHeader title={id ? `Edit ${form.purchaseNumber}` : 'New purchase'} back={id ? { to: `/purchases/${id}`, label: form.purchaseNumber } : { to: '/purchases', label: 'Purchases' }} />
-      <Card className="grid gap-3 sm:grid-cols-3">
-        <Field label="Supplier">
-          <Select value={form.supplierId} onChange={set('supplierId')} required>
-            <option value="">Choose…</option>
-            {suppliers.data?.map((s) => <option key={s._id} value={s._id}>{s.name}{s.city ? ` (${s.city})` : ''}</option>)}
-          </Select>
-          {suppliers.data?.length === 0 && <Link to="/suppliers" className="text-xs underline">Add a supplier first</Link>}
-        </Field>
-        <Field label="Supplier invoice no."><Input value={form.invoiceNo} onChange={set('invoiceNo')} /></Field>
-        <Field label="Parcel / LR no."><Input value={form.parcelNumber} onChange={set('parcelNumber')} /></Field>
-        <Field label="Purchase date"><Input type="date" value={form.purchaseDate} onChange={set('purchaseDate')} required /></Field>
-        <Field label="Status" hint="Stock changes only when you receive the parcel">
-          <Select value={form.status} onChange={set('status')}>
-            <option value="ORDERED">Ordered</option>
-            <option value="IN_TRANSIT">In transit / dispatched</option>
-          </Select>
-        </Field>
-        <Field label="Invoice / receipt photo">
-          {form.attachmentUrl
-            ? <div className="flex items-center gap-2 text-sm"><a href={form.attachmentUrl} target="_blank" rel="noreferrer" className="underline">View</a><button type="button" className="text-red-700" onClick={() => setForm({ ...form, attachmentUrl: '' })}>Remove</button></div>
-            : <FileButton label="Attach" accept="image/*,application/pdf" onUploaded={(url) => setForm((f) => ({ ...f, attachmentUrl: url }))} />}
-        </Field>
-      </Card>
-
-      <Card className="space-y-3">
-        <h2 className="text-base font-semibold text-stone-900">Products</h2>
-        <ProductPicker onPick={(p) => setForm((f) => ({ ...f, items: [...f.items, { productId: p._id, sku: p.sku, name: p.name, orderedQty: 1, unitCost: p.purchasePrice || 0 }] }))} />
-        {form.items.length > 0 && (
-          <Table head={['Product', 'Qty', 'Unit cost', 'Total', '']}>
-            {form.items.map((l, i) => (
-              <tr key={i}>
-                <Td><b>{l.sku}</b> <span className="text-stone-600">{l.name}</span></Td>
-                <Td><Input type="number" min="1" aria-label={`Quantity for ${l.sku}`} className="w-20" value={l.orderedQty} onChange={(e) => setLine(i, 'orderedQty', e.target.value)} required /></Td>
-                <Td><div className="w-32"><MoneyInput aria-label={`Unit cost for ${l.sku}`} value={l.unitCost} onChange={(v) => setLine(i, 'unitCost', v)} /></div></Td>
-                <Td>{rupees((Number(l.orderedQty) || 0) * (Number(l.unitCost) || 0))}</Td>
-                <Td><button type="button" aria-label={`Remove ${l.sku}`} className="rounded-md p-1.5 text-stone-400 hover:bg-red-50 hover:text-sindoor" onClick={() => setForm({ ...form, items: form.items.filter((_, j) => j !== i) })}><Trash2 size={16} /></button></Td>
-              </tr>
-            ))}
-          </Table>
-        )}
-        <div className="grid gap-3 sm:grid-cols-3">
+    <form onSubmit={submit} className="pb-20">
+      <PageHeader
+        title={id ? `Edit ${form.purchaseNumber}` : 'New purchase'}
+        subtitle="Stock changes only when the parcel is received"
+        back={id ? { to: back, label: form.purchaseNumber } : { to: '/purchases', label: 'Purchases' }}
+      />
+      <div className="grid gap-4 lg:grid-cols-[1fr_18rem]">
+        <div className="space-y-4">
+          <Card className="px-5 py-6 sm:px-8">
+            <FormSection title="Parcel" description="Who sent it and how to identify it.">
+              <Field label="Supplier" required>
+                <Select value={form.supplierId} onChange={set('supplierId')} required>
+                  <option value="">Choose a supplier</option>
+                  {suppliers.data?.map((s) => <option key={s._id} value={s._id}>{s.name}{s.city ? ` (${s.city})` : ''}</option>)}
+                </Select>
+                {suppliers.data?.length === 0 && <Link to="/suppliers" className="mt-1 inline-block text-xs font-medium text-brand-700 underline">Add a supplier first</Link>}
+              </Field>
+              <Field label="Purchase date" required><Input type="date" value={form.purchaseDate} onChange={set('purchaseDate')} required /></Field>
+              <Field label="Supplier invoice no."><Input value={form.invoiceNo} onChange={set('invoiceNo')} /></Field>
+              <Field label="Parcel / LR no."><Input value={form.parcelNumber} onChange={set('parcelNumber')} /></Field>
+              <Field label="Status">
+                <Select value={form.status} onChange={set('status')}>
+                  <option value="ORDERED">Ordered</option>
+                  <option value="IN_TRANSIT">In transit (dispatched)</option>
+                </Select>
+              </Field>
+              <Field label="Invoice or receipt photo">
+                {form.attachmentUrl
+                  ? <div className="flex h-10 items-center gap-3 text-sm"><a href={form.attachmentUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-medium text-brand-700 underline">View <ExternalLink size={13} /></a><button type="button" className="text-sindoor hover:underline" onClick={() => setForm({ ...form, attachmentUrl: '' })}>Remove</button></div>
+                  : <FileButton label="Attach file" accept="image/*,application/pdf" onUploaded={(url) => setForm((f) => ({ ...f, attachmentUrl: url }))} />}
+              </Field>
+            </FormSection>
+          </Card>
+          <Card className="space-y-4">
+            <div>
+              <h2 className="text-sm font-semibold text-stone-900">Products <span className="text-sindoor" aria-hidden="true">*</span></h2>
+              <p className="text-sm text-stone-500">Search and add each design in the parcel.</p>
+            </div>
+            <ProductPicker onPick={(p) => setForm((f) => ({ ...f, items: [...f.items, { productId: p._id, sku: p.sku, name: p.name, orderedQty: 1, unitCost: p.purchasePrice || 0 }] }))} />
+            {form.items.length === 0 ? (
+              <p className="rounded-lg border border-dashed border-stone-300 px-4 py-6 text-center text-sm text-stone-500">No products added yet.</p>
+            ) : (
+              <Table head={['Product', 'Qty', 'Unit cost', 'Line total', '']}>
+                {form.items.map((l, i) => (
+                  <tr key={i}>
+                    <Td className="min-w-48"><b className="font-medium">{l.sku}</b> <span className="text-stone-600">{l.name}</span></Td>
+                    <Td><Input type="number" min="1" aria-label={`Quantity for ${l.sku}`} className="w-20" value={l.orderedQty} onChange={(e) => setLine(i, 'orderedQty', e.target.value)} required /></Td>
+                    <Td><div className="w-32"><MoneyInput aria-label={`Unit cost for ${l.sku}`} value={l.unitCost} onChange={(v) => setLine(i, 'unitCost', v)} /></div></Td>
+                    <Td className="whitespace-nowrap font-medium">{rupees((Number(l.orderedQty) || 0) * (Number(l.unitCost) || 0))}</Td>
+                    <Td><button type="button" aria-label={`Remove ${l.sku}`} className="rounded-md p-1.5 text-stone-400 hover:bg-red-50 hover:text-sindoor" onClick={() => setForm({ ...form, items: form.items.filter((_, j) => j !== i) })}><Trash2 size={16} /></button></Td>
+                  </tr>
+                ))}
+              </Table>
+            )}
+          </Card>
+          <Card><Field label="Notes"><Textarea rows={3} value={form.notes} onChange={set('notes')} /></Field></Card>
+        </div>
+        {/* Bill summary: always visible beside the form on desktop. */}
+        <Card className="h-fit space-y-4 lg:sticky lg:top-8">
+          <h2 className="text-sm font-semibold text-stone-900">Bill</h2>
           <Field label="Transport / parcel charges"><MoneyInput value={form.transportCharges} onChange={set('transportCharges')} /></Field>
           <Field label="Other charges"><MoneyInput value={form.otherCharges} onChange={set('otherCharges')} /></Field>
-          <div className="rounded-lg bg-brand-50 p-3 text-right">
-            <div className="text-sm text-stone-600">Total bill</div>
-            <div className="text-2xl font-bold text-brand-800">{rupees(total)}</div>
-            <div className="text-xs text-stone-500">Charges are spread into each piece's landed cost</div>
-          </div>
+          <dl className="space-y-1.5 border-t border-stone-100 pt-4 text-sm">
+            <div className="flex justify-between"><dt className="text-stone-500">Goods ({pieces} pcs)</dt><dd>{rupees(goods)}</dd></div>
+            <div className="flex justify-between"><dt className="text-stone-500">Charges</dt><dd>{rupees(charges)}</dd></div>
+            <div className="flex justify-between border-t border-stone-100 pt-2 text-base font-semibold"><dt>Total</dt><dd>{rupees(goods + charges)}</dd></div>
+          </dl>
+          <p className="text-xs text-stone-500">Charges are spread over the pieces to work out each piece&rsquo;s landed cost.</p>
+        </Card>
+      </div>
+      <div className="sticky bottom-0 z-10 -mx-4 mt-4 border-t border-stone-200/80 bg-cream/95 px-4 py-3 backdrop-blur md:-mx-8 md:px-8">
+        <div className="flex flex-wrap items-center gap-3">
+          <Button type="submit" disabled={busy} icon={busy ? Loader2 : undefined}>{busy ? 'Saving…' : id ? 'Save changes' : 'Create purchase'}</Button>
+          <Button variant="ghost" to={back}>Cancel</Button>
+          {error && <div className="w-full sm:w-auto sm:flex-1"><ErrorText>{error}</ErrorText></div>}
         </div>
-        <Field label="Notes"><Textarea value={form.notes} onChange={set('notes')} /></Field>
-      </Card>
-      <ErrorText>{error}</ErrorText>
-      <div className="flex gap-3">
-        <Button type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save Purchase'}</Button>
-        <Button variant="ghost" onClick={() => navigate(-1)}>Cancel</Button>
       </div>
     </form>
   );
@@ -170,78 +210,111 @@ export function PurchaseDetail() {
   const { data: p, error, loading, reload } = useApi(`/purchases/${id}`);
   const [counts, setCounts] = useState({});
   const action = useAction();
+  const toast = useToast();
+  const confirm = useConfirm();
   if (loading && !p) return <Loading />;
-  if (error) return <ErrorText>{error}</ErrorText>;
+  if (error) return <ErrorState message={error} onRetry={reload} />;
   const pending = (l) => l.orderedQty - l.receivedQty - l.damagedQty;
   const open = ['ORDERED', 'IN_TRANSIT', 'PARTIAL'].includes(p.status);
   const nothingReceived = p.items.every((l) => l.receivedQty + l.damagedQty === 0);
+  const totalPending = p.items.reduce((s, l) => s + pending(l), 0);
   const setCount = (lineId, k, v) => setCounts({ ...counts, [lineId]: { ...counts[lineId], [k]: v } });
+  const entered = p.items.reduce((s, l) => s + (Number(counts[l._id]?.good) || 0) + (Number(counts[l._id]?.damaged) || 0), 0);
 
   const receive = (closeShort = false) => action.run(async () => {
     const items = p.items.map((l) => ({ itemId: l._id, receivedQty: Number(counts[l._id]?.good) || 0, damagedQty: Number(counts[l._id]?.damaged) || 0 }));
     await api(`/purchases/${id}/receive`, { method: 'POST', body: { items, closeShort } });
     setCounts({});
+    toast(closeShort ? 'Purchase closed' : `${entered} pieces received`);
     reload();
   });
-  const changeStatus = (status) => action.run(async () => {
-    if (status === 'CANCELLED' && !window.confirm('Cancel this purchase? It will no longer count towards the supplier balance.')) return;
-    await api(`/purchases/${id}`, { method: 'PATCH', body: { status } });
-    reload();
-  });
+  const closeShort = async () => {
+    const ok = await confirm({
+      title: 'Close this purchase?',
+      body: `${totalPending} pending pieces will be treated as never arriving. The supplier bill stays the same; record a credit note if they refund you.`,
+      confirmLabel: 'Close as short', danger: true,
+    });
+    if (ok) receive(true);
+  };
+  const changeStatus = async (status) => {
+    if (status === 'CANCELLED') {
+      const ok = await confirm({
+        title: `Cancel ${p.purchaseNumber}?`, body: 'It will no longer count towards the supplier balance. This cannot be undone.',
+        confirmLabel: 'Cancel purchase', cancelLabel: 'Keep purchase', danger: true,
+      });
+      if (!ok) return;
+    }
+    action.run(async () => {
+      await api(`/purchases/${id}`, { method: 'PATCH', body: { status } });
+      toast(status === 'CANCELLED' ? 'Purchase cancelled' : 'Marked in transit');
+      reload();
+    });
+  };
   const fillAll = () => setCounts(Object.fromEntries(p.items.map((l) => [l._id, { good: pending(l), damaged: 0 }])));
 
   return (
-    <div className="space-y-4">
-      <PageHeader title={`${p.purchaseNumber}`} back={{ to: '/purchases', label: 'Purchases' }}>
-        <Badge tone={STATUS_TONE[p.status]}>{p.status.replace('_', ' ')}</Badge>
+    <div className="space-y-6">
+      <PageHeader title={p.purchaseNumber} subtitle={`${p.supplierId?.name || 'Supplier'}, ${fmtDate(p.purchaseDate)}`} back={{ to: '/purchases', label: 'Purchases' }}>
+        <StatusBadge status={p.status} />
         {p.status === 'ORDERED' && <Button variant="outline" icon={Truck} onClick={() => changeStatus('IN_TRANSIT')}>Mark in transit</Button>}
         {open && nothingReceived && <Button variant="outline" icon={Pencil} to={`/purchases/${id}/edit`}>Edit</Button>}
         {open && nothingReceived && <Button variant="danger" icon={XCircle} onClick={() => changeStatus('CANCELLED')}>Cancel purchase</Button>}
       </PageHeader>
-      <Card className="grid gap-2 text-sm sm:grid-cols-4">
-        <div><div className="text-sm text-stone-600">Supplier</div><Link to={`/suppliers/${p.supplierId?._id}`} className="font-medium underline">{p.supplierId?.name}</Link></div>
-        <div><div className="text-sm text-stone-600">Date</div>{fmtDate(p.purchaseDate)}</div>
-        <div><div className="text-sm text-stone-600">Invoice / Parcel</div>{p.invoiceNo || '—'} / {p.parcelNumber || '—'}</div>
-        <div><div className="text-sm text-stone-600">Total bill</div><b>{rupees(p.totalAmount)}</b> <span className="text-xs text-stone-500">(transport {rupees(p.transportCharges)}{p.otherCharges ? `, other ${rupees(p.otherCharges)}` : ''})</span></div>
-        {p.attachmentUrl && <a href={p.attachmentUrl} target="_blank" rel="noreferrer" className="text-brand-700 underline">View invoice attachment</a>}
-        {p.notes && <div className="sm:col-span-3 text-stone-600">{p.notes}</div>}
+      <Card>
+        <dl className="grid gap-x-6 gap-y-4 text-sm sm:grid-cols-2 lg:grid-cols-4">
+          <div><dt className="text-stone-500">Supplier</dt><dd className="mt-0.5"><Link to={`/suppliers/${p.supplierId?._id}`} className="font-medium text-brand-700 hover:underline">{p.supplierId?.name}</Link></dd></div>
+          <div><dt className="text-stone-500">Invoice no.</dt><dd className="mt-0.5">{p.invoiceNo || <span className="text-stone-400">Not entered</span>}</dd></div>
+          <div><dt className="text-stone-500">Parcel / LR no.</dt><dd className="mt-0.5">{p.parcelNumber || <span className="text-stone-400">Not entered</span>}</dd></div>
+          <div>
+            <dt className="text-stone-500">Total bill</dt>
+            <dd className="mt-0.5"><span className="font-semibold">{rupees(p.totalAmount)}</span> <span className="text-xs text-stone-500">incl. {rupees(p.transportCharges + p.otherCharges)} charges</span></dd>
+          </div>
+          {(p.attachmentUrl || p.notes) && (
+            <div className="sm:col-span-2 lg:col-span-4">
+              {p.attachmentUrl && <a href={p.attachmentUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-medium text-brand-700 hover:underline">View invoice attachment <ExternalLink size={13} /></a>}
+              {p.notes && <p className="mt-1 text-stone-600">{p.notes}</p>}
+            </div>
+          )}
+        </dl>
       </Card>
 
-      {open && (
-        <div className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
-          <b>Receiving:</b> open the parcel, count each product, then enter good and damaged pieces below. Only good pieces become sellable.
-          Pieces not entered stay pending for a later delivery.
+      <div>
+        <h2 className="text-base font-semibold text-stone-900">{open ? 'Receive parcel' : 'Items'}</h2>
+        {open && <p className="mb-3 text-sm text-stone-500">Count each product, then enter good and damaged pieces. Only good pieces go on sale; anything not entered stays pending for a later delivery.</p>}
+        <div className={open ? '' : 'mt-3'}>
+          <Table head={['Product', 'Ordered', 'Received', 'Damaged', 'Pending', 'Unit cost', 'Landed cost', ...(open ? ['Good now', 'Damaged now'] : [])]}>
+            {p.items.map((l) => (
+              <tr key={l._id}>
+                <Td className="min-w-48"><b className="font-medium">{l.sku}</b> <span className="text-stone-600">{l.name}</span></Td>
+                <Td>{l.orderedQty}</Td>
+                <Td className="text-brand-700">{l.receivedQty}</Td>
+                <Td className={l.damagedQty ? 'text-sindoor' : 'text-stone-300'}>{l.damagedQty}</Td>
+                <Td className={pending(l) ? 'font-semibold' : 'text-stone-300'}>{pending(l)}</Td>
+                <Td className="whitespace-nowrap">{rupees(l.unitCost)}</Td>
+                <Td className="whitespace-nowrap">{rupees(l.landedUnitCost)}</Td>
+                {open && (
+                  <>
+                    <Td><Input type="number" min="0" max={pending(l)} aria-label={`Good pieces for ${l.sku}`} className="w-20" disabled={!pending(l)} value={counts[l._id]?.good ?? ''} onChange={(e) => setCount(l._id, 'good', e.target.value)} /></Td>
+                    <Td><Input type="number" min="0" max={pending(l)} aria-label={`Damaged pieces for ${l.sku}`} className="w-20" disabled={!pending(l)} value={counts[l._id]?.damaged ?? ''} onChange={(e) => setCount(l._id, 'damaged', e.target.value)} /></Td>
+                  </>
+                )}
+              </tr>
+            ))}
+          </Table>
         </div>
-      )}
-      <Table head={['Product', 'Ordered', 'Received', 'Damaged', 'Pending', 'Unit cost', 'Landed cost', ...(open ? ['Good now', 'Damaged now'] : [])]}>
-        {p.items.map((l) => (
-          <tr key={l._id}>
-            <Td><b>{l.sku}</b> <span className="text-stone-600">{l.name}</span></Td>
-            <Td>{l.orderedQty}</Td>
-            <Td className="text-brand-700">{l.receivedQty}</Td>
-            <Td className="text-red-700">{l.damagedQty || ''}</Td>
-            <Td className="font-bold">{pending(l) || ''}</Td>
-            <Td>{rupees(l.unitCost)}</Td>
-            <Td>{rupees(l.landedUnitCost)}</Td>
-            {open && (
-              <>
-                <Td><Input type="number" min="0" max={pending(l)} aria-label={`Good pieces for ${l.sku}`} className="w-20" disabled={!pending(l)} value={counts[l._id]?.good ?? ''} onChange={(e) => setCount(l._id, 'good', e.target.value)} /></Td>
-                <Td><Input type="number" min="0" max={pending(l)} aria-label={`Damaged pieces for ${l.sku}`} className="w-20" disabled={!pending(l)} value={counts[l._id]?.damaged ?? ''} onChange={(e) => setCount(l._id, 'damaged', e.target.value)} /></Td>
-              </>
-            )}
-          </tr>
-        ))}
-      </Table>
-      <ErrorText>{action.error}</ErrorText>
-      {open && (
-        <div className="flex flex-wrap gap-2">
-          <Button variant="outline" icon={Check} onClick={fillAll}>All pending arrived in good condition</Button>
-          <Button disabled={action.busy} icon={PackageCheck} onClick={() => receive(false)}>{action.busy ? 'Saving…' : 'Confirm received'}</Button>
-          {p.status === 'PARTIAL' && (
-            <Button variant="ghost" onClick={() => window.confirm('Close this purchase? Pending pieces will be treated as never arriving.') && receive(true)}>Close as short</Button>
-          )}
-        </div>
-      )}
+        {open && (
+          <div className="mt-4 space-y-3">
+            <ErrorText>{action.error}</ErrorText>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button disabled={action.busy || entered === 0} icon={action.busy ? Loader2 : PackageCheck} onClick={() => receive(false)}>
+                {action.busy ? 'Saving…' : entered ? `Receive ${entered} piece${entered === 1 ? '' : 's'}` : 'Receive pieces'}
+              </Button>
+              <Button variant="outline" icon={Check} onClick={fillAll}>Fill: all pending arrived good</Button>
+              {p.status === 'PARTIAL' && <Button variant="ghost" onClick={closeShort}>Close as short</Button>}
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

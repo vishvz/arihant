@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useState } from 'react';
 import { Navigate, NavLink, Outlet, Route, Routes, useLocation } from 'react-router-dom';
 import { api, useOnline } from './lib.js';
-import { Button, ErrorText, Field, Input, Loading, useAction } from './ui.jsx';
+import { Button, ErrorText, FeedbackProvider, Field, Input, Loading, useAction } from './ui.jsx';
 import {
   ChartColumn, KeyRound, LayoutDashboard, Loader2, LogIn, LogOut, Menu, ReceiptText, Shirt, ShoppingBag, Store, Truck, Users as UsersIcon, WifiOff, X,
 } from 'lucide-react';
@@ -34,6 +34,7 @@ export default function App() {
   if (!user) return <Login onLogin={setUser} />;
   return (
     <AuthContext.Provider value={{ user, logout }}>
+      <FeedbackProvider>
       {user.role === 'SALES' ? (
         <Routes><Route path="*" element={<QuickSale />} /></Routes>
       ) : (
@@ -60,6 +61,7 @@ export default function App() {
           </Route>
         </Routes>
       )}
+      </FeedbackProvider>
     </AuthContext.Provider>
   );
 }
@@ -117,29 +119,49 @@ function Login({ onLogin }) {
   );
 }
 
+// Grouped by the job the admin is doing, so related screens sit together.
 const NAV = [
-  ['/', 'Dashboard', LayoutDashboard], ['/sell', 'Quick Sale', ShoppingBag], ['/products', 'Products', Shirt],
-  ['/purchases', 'Purchases', Truck], ['/sales', 'Sales', ReceiptText], ['/customers', 'Customers', UsersIcon],
-  ['/suppliers', 'Suppliers', Store], ['/reports', 'Reports', ChartColumn], ['/users', 'Staff & logins', KeyRound],
+  { items: [['/', 'Dashboard', LayoutDashboard]] },
+  { title: 'Selling', items: [['/sell', 'Quick Sale', ShoppingBag], ['/sales', 'Sales', ReceiptText], ['/customers', 'Customers', UsersIcon]] },
+  { title: 'Stock', items: [['/products', 'Products', Shirt], ['/purchases', 'Purchases', Truck], ['/suppliers', 'Suppliers', Store]] },
+  { title: 'Insights', items: [['/reports', 'Reports', ChartColumn]] },
+  { title: 'Settings', items: [['/users', 'Staff & logins', KeyRound]] },
 ];
+
+function NavLinks() {
+  return (
+    <nav className="flex flex-col gap-5" aria-label="Main">
+      {NAV.map((group, gi) => (
+        <div key={gi}>
+          {group.title && <div className="mb-1.5 px-3 text-xs font-medium text-stone-400">{group.title}</div>}
+          <div className="flex flex-col gap-0.5">
+            {group.items.map(([to, label, Icon]) => (
+              <NavLink
+                key={to} to={to} end={to === '/'}
+                className={({ isActive }) => `flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${isActive ? 'bg-brand-50 text-brand-800' : 'text-stone-600 hover:bg-stone-100 hover:text-stone-900'}`}
+              >
+                {({ isActive }) => <><Icon size={18} strokeWidth={isActive ? 2.25 : 1.75} aria-hidden="true" />{label}</>}
+              </NavLink>
+            ))}
+          </div>
+        </div>
+      ))}
+    </nav>
+  );
+}
 
 function AdminLayout() {
   const { user, logout } = useAuth();
   const [open, setOpen] = useState(false);
   const location = useLocation();
   useEffect(() => setOpen(false), [location.pathname]);
-  const links = (
-    <nav className="flex flex-col gap-0.5">
-      {NAV.map(([to, label, Icon]) => (
-        <NavLink
-          key={to} to={to} end={to === '/'}
-          className={({ isActive }) => `flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${isActive ? 'bg-brand-50 text-brand-800' : 'text-stone-600 hover:bg-stone-100 hover:text-stone-900'}`}
-        >
-          {({ isActive }) => <><Icon size={18} strokeWidth={isActive ? 2.25 : 1.75} aria-hidden="true" />{label}</>}
-        </NavLink>
-      ))}
-    </nav>
-  );
+  useEffect(() => {
+    if (!open) return undefined;
+    const esc = (e) => e.key === 'Escape' && setOpen(false);
+    window.addEventListener('keydown', esc);
+    document.body.style.overflow = 'hidden';
+    return () => { window.removeEventListener('keydown', esc); document.body.style.overflow = ''; };
+  }, [open]);
   const account = (
     <div className="flex items-center gap-2.5 rounded-lg border border-stone-200 p-2">
       <span className="grid h-8 w-8 place-items-center rounded-full bg-brand-100 text-sm font-semibold text-brand-800" aria-hidden="true">{user.name[0]}</span>
@@ -150,22 +172,34 @@ function AdminLayout() {
       <button type="button" onClick={logout} className="rounded-md p-1.5 text-stone-500 hover:bg-stone-100 hover:text-stone-900" aria-label="Log out" title="Log out"><LogOut size={16} /></button>
     </div>
   );
+  const sidebar = (
+    <>
+      <div className="px-2"><Brand small /></div>
+      <div className="min-h-0 flex-1 overflow-y-auto"><NavLinks /></div>
+      {account}
+    </>
+  );
   return (
     <div className="min-h-screen md:flex">
       <aside className="hidden w-60 shrink-0 flex-col gap-6 border-r border-stone-200/80 bg-white px-3 py-5 md:sticky md:top-0 md:flex md:h-screen">
-        <div className="px-2"><Brand small /></div>
-        {links}
-        <div className="mt-auto">{account}</div>
+        {sidebar}
       </aside>
-      <header className="sticky top-0 z-30 border-b border-stone-200/80 bg-white/90 backdrop-blur md:hidden">
-        <div className="flex items-center justify-between px-4 py-2.5">
-          <Brand small />
-          <button type="button" onClick={() => setOpen(!open)} className="rounded-lg p-2 text-stone-700 hover:bg-stone-100" aria-expanded={open} aria-label="Menu">
-            {open ? <X size={22} /> : <Menu size={22} />}
-          </button>
-        </div>
-        {open && <div className="space-y-3 border-t border-stone-100 px-3 pb-4 pt-2">{links}{account}</div>}
+      <header className="sticky top-0 z-30 flex items-center justify-between border-b border-stone-200/80 bg-white/90 px-4 py-2.5 backdrop-blur md:hidden">
+        <Brand small />
+        <button type="button" onClick={() => setOpen(true)} className="rounded-lg p-2 text-stone-700 hover:bg-stone-100" aria-expanded={open} aria-controls="mobile-nav" aria-label="Open menu">
+          <Menu size={22} />
+        </button>
       </header>
+      {/* Phone navigation: drawer over the page instead of pushing it down. */}
+      {open && (
+        <div className="fixed inset-0 z-50 md:hidden" role="dialog" aria-modal="true" aria-label="Menu">
+          <div className="absolute inset-0 bg-stone-900/40 backdrop-blur-[2px]" onClick={() => setOpen(false)} />
+          <div id="mobile-nav" className="drawer-in absolute inset-y-0 left-0 flex w-72 max-w-[85vw] flex-col gap-6 bg-white px-3 py-5 shadow-2xl">
+            <button type="button" onClick={() => setOpen(false)} className="absolute right-3 top-4 rounded-lg p-2 text-stone-500 hover:bg-stone-100" aria-label="Close menu"><X size={20} /></button>
+            {sidebar}
+          </div>
+        </div>
+      )}
       <main className="min-w-0 flex-1">
         <OfflineBanner />
         <div className="mx-auto max-w-6xl px-4 py-6 md:px-8 md:py-8"><Outlet /></div>
