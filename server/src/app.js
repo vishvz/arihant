@@ -21,21 +21,49 @@ const CLIENT_DIST = path.resolve(here, '../../client/dist');
 
 // Only raster images and PDFs; SVG is excluded because it can carry scripts.
 const EXT = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp', 'application/pdf': '.pdf' };
-const upload = multer({
-  storage: multer.diskStorage({
-    destination: UPLOAD_DIR,
-    filename: (_req, file, cb) => cb(null, crypto.randomBytes(16).toString('hex') + EXT[file.mimetype]),
-  }),
-  limits: { fileSize: 8 * 1024 * 1024 },
-  fileFilter: (_req, file, cb) => (EXT[file.mimetype] ? cb(null, true) : cb(new HttpError(400, 'Only JPG, PNG, WebP or PDF files'))),
-});
+
+// Photos go to Cloudinary when CLOUDINARY_URL is set (cloudinary://<api_key>:<api_secret>@<cloud_name>),
+// otherwise to the server's disk (local development, tests).
+function cloudinaryConfig() {
+  if (!process.env.CLOUDINARY_URL) return null;
+  const u = new URL(process.env.CLOUDINARY_URL);
+  return { key: decodeURIComponent(u.username), secret: decodeURIComponent(u.password), cloud: u.hostname };
+}
+
+// Signed upload through Cloudinary's REST API (no SDK needed).
+async function uploadToCloudinary(file, { key, secret, cloud }) {
+  const params = { folder: 'arihant', timestamp: Math.floor(Date.now() / 1000) };
+  const toSign = Object.keys(params).sort().map((k) => `${k}=${params[k]}`).join('&') + secret;
+  const form = new FormData();
+  form.append('file', new Blob([file.buffer], { type: file.mimetype }), `upload${EXT[file.mimetype]}`);
+  for (const [k, v] of Object.entries(params)) form.append(k, String(v));
+  form.append('api_key', key);
+  form.append('signature', crypto.createHash('sha1').update(toSign).digest('hex'));
+  const res = await fetch(`https://api.cloudinary.com/v1_1/${cloud}/auto/upload`, { method: 'POST', body: form });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new HttpError(502, `Photo upload failed: ${data.error?.message || `Cloudinary returned ${res.status}`}`);
+  return data.secure_url;
+}
+
+function makeUpload(cloud) {
+  return multer({
+    storage: cloud ? multer.memoryStorage() : multer.diskStorage({
+      destination: UPLOAD_DIR,
+      filename: (_req, file, cb) => cb(null, crypto.randomBytes(16).toString('hex') + EXT[file.mimetype]),
+    }),
+    limits: { fileSize: 8 * 1024 * 1024 },
+    fileFilter: (_req, file, cb) => (EXT[file.mimetype] ? cb(null, true) : cb(new HttpError(400, 'Only JPG, PNG, WebP or PDF files'))),
+  });
+}
 
 export function createApp() {
   fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+  const cloud = cloudinaryConfig();
+  const upload = makeUpload(cloud);
   const app = express();
   app.set('trust proxy', 1);
   app.use(helmet({
-    contentSecurityPolicy: { directives: { 'img-src': ["'self'", 'data:', 'blob:'], upgradeInsecureRequests: null } },
+    contentSecurityPolicy: { directives: { 'img-src': ["'self'", 'data:', 'blob:', 'https://res.cloudinary.com'], upgradeInsecureRequests: null } },
     strictTransportSecurity: false, // set by the HTTPS proxy in production; breaks plain-HTTP LAN testing
   }));
   app.use(express.json({ limit: '3mb' }));
@@ -53,10 +81,11 @@ export function createApp() {
   api.use('/users', users);
   api.use('/purchases', requireAdmin, purchases);
   api.use('/reports', requireAdmin, reports);
-  // ponytail: uploaded files are served publicly under unguessable names; add auth if invoices become sensitive.
-  api.post('/uploads', requireAdmin, upload.single('file'), (req, res) => {
+  // ponytail: uploaded files are public under unguessable names/URLs; add signed delivery if invoices become sensitive.
+  api.post('/uploads', requireAdmin, upload.single('file'), async (req, res) => {
     if (!req.file) throw new HttpError(400, 'No file');
-    res.status(201).json({ url: `/uploads/${req.file.filename}` });
+    const url = cloud ? await uploadToCloudinary(req.file, cloud) : `/uploads/${req.file.filename}`;
+    res.status(201).json({ url });
   });
   api.use((_req, res) => res.status(404).json({ error: 'Not found' }));
 

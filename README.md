@@ -40,6 +40,8 @@ then load real stock with **Products → Import Excel** (download the template t
 
 - Money is stored as integer paise. Stock only changes through stock movements; every product's stock equals the
   sum of its ledger rows.
-- Photos are stored in `server/uploads/` (not in git). Include that folder in backups.
+- Product photos and invoice files go to Cloudinary when `CLOUDINARY_URL` is set in `server/.env`
+  (`cloudinary://<api_key>:<api_secret>@<cloud_name>`). Without it they are saved in `server/uploads/` (not in git;
+  include that folder in backups).
 - Windows Smart App Control blocks rollup's native binary, so `client/package.json` overrides rollup with
   `@rollup/wasm-node`.

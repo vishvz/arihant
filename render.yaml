@@ -1,6 +1,6 @@
 # Render blueprint for a TEST deployment (free plan).
 # Free web services sleep after ~15 min idle and their disk is wiped on every deploy/restart,
-# so uploaded product photos will not survive. Fine for testing, not for the shop.
+# so product photos are stored on Cloudinary (CLOUDINARY_URL) instead of the server disk.
 services:
   - type: web
     name: arihant-inventory
@@ -18,3 +18,5 @@ services:
         sync: false # entered in the Render dashboard, never committed
       - key: JWT_SECRET
         generateValue: true
+      - key: CLOUDINARY_URL # cloudinary://<api_key>:<api_secret>@<cloud_name>; photos survive redeploys
+        sync: false
