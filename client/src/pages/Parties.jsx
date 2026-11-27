@@ -9,7 +9,7 @@ import {
 
 const META = {
   customers: {
-    title: 'Customers', one: 'Customer', owes: 'Owes us (Udhaar)', payLabel: 'Record payment received', icon: Users,
+    title: 'Customers', one: 'Customer', owes: 'Udhaar / Advance', payLabel: 'Record payment received', icon: Users,
     subtitle: 'People who buy from the shop, and any Udhaar they owe', empty: 'Customers are added here or straight from Quick Sale.',
   },
   suppliers: {

@@ -112,9 +112,42 @@ export async function uploadFile(file) {
   return data.url;
 }
 
-export const CATEGORIES = ['Saree', 'Blouse', 'Dress Material'];
 export const METHOD_LABEL = { CASH: 'Cash', UPI: 'UPI', UDHAAR: 'Udhaar', BANK: 'Bank', CREDIT_NOTE: 'Credit note' };
 export const MOVE_LABEL = {
   OPENING: 'Opening stock', PURCHASE_RECEIVE: 'Purchase received', SALE: 'Sale', SALE_CANCEL: 'Sale cancelled',
-  RETURN_RESTOCK: 'Return (restocked)', RETURN_DAMAGED: 'Return (damaged)', DAMAGE: 'Damage', ADJUSTMENT: 'Adjustment',
+  RETURN_RESTOCK: 'Return (restocked)', RETURN_DAMAGED: 'Return (damaged)', DAMAGE: 'Marked damaged', ADJUSTMENT: 'Count adjustment',
+  TRANSFER_OUT: 'Transfer sent', TRANSFER_IN: 'Transfer received', TRANSFER_CANCEL: 'Transfer cancelled',
+  RESERVE: 'Booked for customer', RELEASE: 'Booking released',
+  DAMAGE_REPAIRED: 'Damage repaired', DAMAGE_RETURNED: 'Damaged, returned to supplier', DAMAGE_WRITTEN_OFF: 'Damage written off',
+};
+
+// Stock buckets. Only `available` can be sold.
+export const BUCKETS = [
+  ['available', 'Available', 'Ready to sell'],
+  ['reserved', 'Reserved', 'Booked for a customer'],
+  ['damaged', 'Damaged', 'Cannot be sold'],
+  ['inTransit', 'In transit', 'Sent from the other shop, not received yet'],
+  ['sold', 'Sold', 'Already billed'],
+];
+// One bucket for one shop, or added up across shops when shop is ''.
+export const bucket = (product, b, shop) => (shop
+  ? product.stock?.[shop]?.[b] || 0
+  : Object.values(product.stock || {}).reduce((s, x) => s + (x?.[b] || 0), 0));
+
+// Movement change { available: -1, sold: 1 } -> "−1 available, +1 sold".
+export const moveSummary = (change = {}) => BUCKETS
+  .filter(([k]) => change[k])
+  .map(([k, label]) => `${change[k] > 0 ? '+' : '−'}${Math.abs(change[k])} ${label.toLowerCase()}`)
+  .join(', ');
+
+export const EXPENSE_LABEL = {
+  RENT: 'Shop rent', ELECTRICITY: 'Electricity', SALARY: 'Staff salary', PACKAGING: 'Packaging',
+  TRANSPORT: 'Transport', REPAIRS: 'Repairs', MARKETING: 'Marketing', OTHER: 'Other',
+};
+export const DAMAGE_STATUS = { PENDING: 'Pending', REPAIRED: 'Repaired', RETURNED: 'Returned to supplier', WRITTEN_OFF: 'Written off' };
+
+// Remembered per phone/browser; storage can be blocked, so every access is guarded.
+export const stored = {
+  get: (k) => { try { return localStorage.getItem(k); } catch { return null; } },
+  set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } },
 };

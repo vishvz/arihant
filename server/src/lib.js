@@ -2,7 +2,7 @@ import mongoose from 'mongoose';
 import jwt from 'jsonwebtoken';
 import { z } from 'zod';
 import ExcelJS from 'exceljs';
-import { User, Product, StockMovement, Counter } from './models.js';
+import { User, Product, StockMovement, Counter, Damage, SHOPS, SHOP_CODES, BUCKETS } from './models.js';
 
 export class HttpError extends Error {
   constructor(status, message) { super(message); this.status = status; }
@@ -81,25 +81,46 @@ export async function nextNumber(name, prefix, session) {
   return `${prefix}-${String(c.seq).padStart(4, '0')}`;
 }
 
+export const shopCode = z.enum(SHOP_CODES);
+export const shopName = (code) => SHOPS.find((s) => s.code === code)?.name || code;
+const BUCKET_LABEL = { available: 'available', reserved: 'reserved', damaged: 'damaged', inTransit: 'in transit', sold: 'sold' };
+
 /**
- * The only way stock changes. Atomically guards against negative balances and
+ * The only way stock changes. `change` holds per-bucket deltas for one shop, e.g. a sale is
+ * { available: -1, sold: 1 }. Atomically guards every bucket against going negative and
  * writes the ledger row in the same transaction.
  */
-export async function moveStock({ productId, type, qtyChange = 0, damagedChange = 0, referenceType, referenceId, reason, userId, requireActive = false }, session) {
+export async function moveStock({ productId, shop, type, change, referenceType, referenceId, reason, userId, requireActive = false }, session) {
+  if (!SHOP_CODES.includes(shop)) fail(400, 'Choose a shop');
+  const delta = Object.fromEntries(BUCKETS.map((b) => [b, change[b] || 0]).filter(([, v]) => v));
   const cond = { _id: productId };
-  if (qtyChange < 0) cond.stockQty = { $gte: -qtyChange };
-  if (damagedChange < 0) cond.damagedQty = { $gte: -damagedChange };
+  const inc = {};
+  for (const [b, v] of Object.entries(delta)) {
+    inc[`stock.${shop}.${b}`] = v;
+    if (v < 0) cond[`stock.${shop}.${b}`] = { $gte: -v };
+  }
   if (requireActive) cond.isActive = true;
-  const product = await Product.findOneAndUpdate(cond, { $inc: { stockQty: qtyChange, damagedQty: damagedChange } }, { new: true, session });
+  const product = await Product.findOneAndUpdate(cond, { $inc: inc }, { new: true, session });
   if (!product) {
     const p = await Product.findById(productId).session(session).lean();
     if (!p) fail(404, 'Product not found');
     if (requireActive && !p.isActive) fail(409, `${p.name} (${p.sku}) is archived`);
-    if (qtyChange < 0 && p.stockQty < -qtyChange) fail(409, `Not enough stock for ${p.name} (${p.sku}): only ${p.stockQty} available`);
-    fail(409, `Not enough damaged stock for ${p.name} (${p.sku}): only ${p.damagedQty} damaged`);
+    const [b, v] = Object.entries(delta).find(([k, n]) => n < 0 && (p.stock?.[shop]?.[k] || 0) < -n);
+    const have = p.stock?.[shop]?.[b] || 0;
+    fail(409, `Not enough stock for ${p.name} (${p.sku}) in ${shopName(shop)}: only ${have} ${BUCKET_LABEL[b]}, need ${-v}`);
   }
-  await StockMovement.create([{ productId, type, qtyChange, damagedChange, referenceType, referenceId, reason, createdBy: userId }], { session });
+  await StockMovement.create([{ productId, shop, type, change: delta, referenceType, referenceId, reason, createdBy: userId }], { session });
   return product;
+}
+
+// Moves pieces into the damaged bucket and opens a Damage register row for them.
+export async function recordDamage({ productId, shop, qty, change, type = 'DAMAGE', source = 'MANUAL', reason, responsible = '', referenceType, referenceId, userId, date, unitCost }, session) {
+  const p = await moveStock({ productId, shop, type, change, referenceType, referenceId, reason, userId }, session);
+  await Damage.create([{
+    productId, sku: p.sku, name: p.name, shop, qty, reason, responsible, source, referenceId,
+    unitCost: unitCost ?? p.purchasePrice, date: date || new Date(), createdBy: userId,
+  }], { session });
+  return p;
 }
 
 // --- pagination + sorting ---

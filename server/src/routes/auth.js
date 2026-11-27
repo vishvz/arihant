@@ -3,10 +3,10 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
-import { User } from '../models.js';
+import { User, SHOPS } from '../models.js';
 import { fail, parse, oid, requireAuth, requireAdmin } from '../lib.js';
 
-const publicUser = (u) => ({ _id: u._id, name: u.name, username: u.username, role: u.role, isActive: u.isActive });
+const publicUser = (u) => ({ _id: u._id, name: u.name, username: u.username, role: u.role, isActive: u.isActive, shops: SHOPS });
 const password = z.string().min(6, 'at least 6 characters').max(100);
 
 export const auth = Router();

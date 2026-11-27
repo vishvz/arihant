@@ -14,6 +14,8 @@ import purchases from './routes/purchases.js';
 import sales from './routes/sales.js';
 import reports from './routes/reports.js';
 import { customers, suppliers } from './routes/parties.js';
+import stock from './routes/stock.js';
+import expenses from './routes/expenses.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const UPLOAD_DIR = process.env.UPLOAD_DIR || path.resolve(here, '../uploads');
@@ -81,6 +83,8 @@ export function createApp() {
   api.use('/users', users);
   api.use('/purchases', requireAdmin, purchases);
   api.use('/reports', requireAdmin, reports);
+  api.use('/stock', requireAdmin, stock);
+  api.use('/expenses', requireAdmin, expenses);
   // ponytail: uploaded files are public under unguessable names/URLs; add signed delivery if invoices become sensitive.
   api.post('/uploads', requireAdmin, upload.single('file'), async (req, res) => {
     if (!req.file) throw new HttpError(400, 'No file');

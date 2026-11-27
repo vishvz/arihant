@@ -9,7 +9,7 @@ process.env.JWT_SECRET = 'test-secret';
 process.env.UPLOAD_DIR = (await import('node:os')).tmpdir() + '/arihant-test-uploads';
 const { createApp } = await import('../src/app.js');
 const { connectDb } = await import('../src/lib.js');
-const { User, Product, StockMovement } = await import('../src/models.js');
+const { User, Product, StockMovement, Damage } = await import('../src/models.js');
 
 let repl, server, base;
 const cookies = {};
@@ -28,9 +28,13 @@ const ok = async (...args) => {
   assert.ok(r.status < 300, `${args[1]} ${args[2]} -> ${r.status} ${JSON.stringify(r.data)}`);
   return r.data;
 };
-const stockOf = async (id) => (await Product.findById(id).lean());
+// Bucket counts of one product in one shop (defaults to Shop 1).
+const stockOf = async (id, shop = 'S1') => {
+  const p = await Product.findById(id).lean();
+  return { ...p, ...p.stock[shop], stockQty: p.stock[shop].available, damagedQty: p.stock[shop].damaged };
+};
 let key = 0;
-const sale = (who, items, extra = {}) => call(who, 'POST', '/sales', { idempotencyKey: `test-key-${++key}`, paymentMethod: 'CASH', items, ...extra });
+const sale = (who, items, extra = {}) => call(who, 'POST', '/sales', { idempotencyKey: `test-key-${++key}`, shop: 'S1', paymentMethod: 'CASH', items, ...extra });
 
 before(async () => {
   repl = await MongoMemoryReplSet.create({ replSet: { count: 1, storageEngine: 'wiredTiger' } });
@@ -88,7 +92,7 @@ test('unique design: own SKU, sold as one piece, then out of stock', async () =>
 test('blouse sizes have independent stock', async () => {
   const m = await ok('admin', 'POST', '/products', { sku: 'BLS1-M', name: 'Blouse M', groupName: 'Blouse 1', size: 'M', sellingPrice: 80000, openingQty: 3 });
   const l = await ok('admin', 'POST', '/products', { sku: 'BLS1-L', name: 'Blouse L', groupName: 'Blouse 1', size: 'L', sellingPrice: 80000, openingQty: 5 });
-  await ok('papa', 'POST', '/sales', { idempotencyKey: 'size-test-1', paymentMethod: 'UPI', items: [{ productId: m._id, qty: 1 }] });
+  await ok('papa', 'POST', '/sales', { idempotencyKey: 'size-test-1', shop: 'S1', paymentMethod: 'UPI', items: [{ productId: m._id, qty: 1 }] });
   assert.equal((await stockOf(m._id)).stockQty, 2);
   assert.equal((await stockOf(l._id)).stockQty, 5);
 });
@@ -105,19 +109,24 @@ test('purchase: in-transit does not change stock; partial then full receive; dup
   assert.equal((await stockOf(ctx.sar001)).stockQty, 8, 'in transit: no stock change');
 
   const lineId = pur.items[0]._id;
-  const part = await ok('admin', 'POST', `/purchases/${pur._id}/receive`, { items: [{ itemId: lineId, receivedQty: 10, damagedQty: 2 }] });
+  assert.equal((await call('admin', 'POST', `/purchases/${pur._id}/receive`, { items: [{ itemId: lineId, receivedQty: 1 }] })).status, 400, 'shop required');
+  const part = await ok('admin', 'POST', `/purchases/${pur._id}/receive`, { shop: 'S1', items: [{ itemId: lineId, receivedQty: 10, damagedQty: 2 }] });
   assert.equal(part.status, 'PARTIAL');
   let p = await stockOf(ctx.sar001);
   assert.equal(p.stockQty, 18);
   assert.equal(p.damagedQty, 2, 'damaged pieces are not sellable');
+  const reg = await Damage.findOne({ productId: ctx.sar001, source: 'PURCHASE' }).lean();
+  assert.equal(reg.qty, 2);
+  assert.equal(reg.status, 'PENDING');
+  assert.equal(reg.unitCost, 122500, 'damage register keeps landed purchase cost');
   assert.equal(p.purchasePrice, 122500, 'landed cost becomes current cost');
 
-  const tooMany = await call('admin', 'POST', `/purchases/${pur._id}/receive`, { items: [{ itemId: lineId, receivedQty: 9, damagedQty: 0 }] });
+  const tooMany = await call('admin', 'POST', `/purchases/${pur._id}/receive`, { shop: 'S1', items: [{ itemId: lineId, receivedQty: 9, damagedQty: 0 }] });
   assert.equal(tooMany.status, 409, 'cannot receive more than pending');
 
-  const full = await ok('admin', 'POST', `/purchases/${pur._id}/receive`, { items: [{ itemId: lineId, receivedQty: 8, damagedQty: 0 }] });
+  const full = await ok('admin', 'POST', `/purchases/${pur._id}/receive`, { shop: 'S1', items: [{ itemId: lineId, receivedQty: 8, damagedQty: 0 }] });
   assert.equal(full.status, 'RECEIVED');
-  const twice = await call('admin', 'POST', `/purchases/${pur._id}/receive`, { items: [{ itemId: lineId, receivedQty: 1, damagedQty: 0 }] });
+  const twice = await call('admin', 'POST', `/purchases/${pur._id}/receive`, { shop: 'S1', items: [{ itemId: lineId, receivedQty: 1, damagedQty: 0 }] });
   assert.equal(twice.status, 409);
   assert.equal((await stockOf(ctx.sar001)).stockQty, 26, 'stock increased exactly once per piece');
 
@@ -128,7 +137,7 @@ test('purchase: in-transit does not change stock; partial then full receive; dup
 });
 
 test('idempotent sale: double tap creates one sale, stock deducted once', async () => {
-  const body = { idempotencyKey: 'double-tap-key', paymentMethod: 'CASH', items: [{ productId: ctx.sar001, qty: 1 }] };
+  const body = { idempotencyKey: 'double-tap-key', shop: 'S1', paymentMethod: 'CASH', items: [{ productId: ctx.sar001, qty: 1 }] };
   const [a, b] = await Promise.all([call('papa', 'POST', '/sales', body), call('papa', 'POST', '/sales', body)]);
   assert.ok(a.status < 300 && b.status < 300, `${a.status} ${b.status} ${JSON.stringify(b.data)}`);
   assert.equal(a.data.invoiceNumber, b.data.invoiceNumber);
@@ -139,7 +148,7 @@ test('insufficient stock blocked with explanation; nothing partially deducted', 
   const before = (await stockOf(ctx.sar001)).stockQty;
   const r = await sale('papa', [{ productId: ctx.sar001, qty: 1 }, { productId: ctx.sar001, qty: 999 }]);
   assert.equal(r.status, 409);
-  assert.match(r.data.error, /Not enough stock/);
+  assert.match(r.data.error, /Not enough stock.*only \d+ available/);
   assert.equal((await stockOf(ctx.sar001)).stockQty, before, 'transaction rolled back');
 });
 
@@ -174,9 +183,13 @@ test('damaged return is not sellable until admin moves it back', async () => {
   assert.equal(p.stockQty, before.stockQty);
   assert.equal(p.damagedQty, before.damagedQty + 1);
   assert.equal((await ok('admin', 'GET', `/customers/${ctx.customer}`)).balance, 130000 - 230000, 'return credits udhaar customer');
-  await ok('admin', 'POST', `/products/${ctx.sar001}/adjust`, { mode: 'UNDAMAGE', qty: 1, reason: 'repaired, approved for sale' });
+  const reg = await Damage.findOne({ productId: ctx.sar001, source: 'RETURN' }).lean();
+  assert.equal(reg.status, 'PENDING');
+  await ok('admin', 'POST', `/stock/damages/${reg._id}/resolve`, { status: 'REPAIRED', note: 'border stitched' });
+  assert.equal((await call('admin', 'POST', `/stock/damages/${reg._id}/resolve`, { status: 'WRITTEN_OFF' })).status, 409, 'resolves once');
   p = await stockOf(ctx.sar001);
   assert.equal(p.stockQty, before.stockQty + 1);
+  assert.equal(p.damagedQty, before.damagedQty);
 });
 
 test('cancel: original stays auditable, reversal movement recorded', async () => {
@@ -191,17 +204,18 @@ test('cancel: original stays auditable, reversal movement recorded', async () =>
 });
 
 test('weekly reconciliation: count adjustment needs reason; ledger explains balance', async () => {
-  assert.equal((await call('admin', 'POST', `/products/${ctx.sar001}/adjust`, { mode: 'COUNT', qty: 20, reason: '' })).status, 400);
-  await ok('admin', 'POST', `/products/${ctx.sar001}/adjust`, { mode: 'COUNT', qty: 20, reason: 'weekly count' });
+  assert.equal((await call('admin', 'POST', `/products/${ctx.sar001}/adjust`, { shop: 'S1', mode: 'COUNT', qty: 20, reason: '' })).status, 400);
+  await ok('admin', 'POST', `/products/${ctx.sar001}/adjust`, { shop: 'S1', mode: 'COUNT', qty: 20, reason: 'weekly count' });
   const p = await stockOf(ctx.sar001);
   assert.equal(p.stockQty, 20);
-  const moves = await StockMovement.find({ productId: ctx.sar001 }).lean();
-  assert.equal(moves.reduce((s, m) => s + m.qtyChange, 0), p.stockQty, 'sum of movements = cached stock');
-  assert.equal(moves.reduce((s, m) => s + m.damagedChange, 0), p.damagedQty);
+  const moves = await StockMovement.find({ productId: ctx.sar001, shop: 'S1' }).lean();
+  for (const b of ['available', 'reserved', 'damaged', 'inTransit', 'sold']) {
+    assert.equal(moves.reduce((s, m) => s + (m.change?.[b] || 0), 0), p[b], `sum of ${b} movements = cached ${b}`);
+  }
 });
 
 test('paper slip entry is admin-only and cannot be entered twice', async () => {
-  const body = { paymentMethod: 'CASH', items: [{ productId: ctx.sar001, qty: 1 }], paperSlipNo: 'P-0001', saleDate: '2026-11-01T10:00:00Z' };
+  const body = { shop: 'S1', paymentMethod: 'CASH', items: [{ productId: ctx.sar001, qty: 1 }], paperSlipNo: 'P-0001', saleDate: '2026-11-01T10:00:00Z' };
   assert.equal((await call('papa', 'POST', '/sales', { ...body, idempotencyKey: 'paper-slip-a' })).status, 403);
   const a = await ok('admin', 'POST', '/sales', { ...body, idempotencyKey: 'paper-slip-b' });
   assert.equal(a.source, 'PAPER');
@@ -209,7 +223,7 @@ test('paper slip entry is admin-only and cannot be entered twice', async () => {
   assert.equal(dup.status, 409);
 });
 
-const COLS = ['sku', 'name', 'category', 'sellingPrice', 'purchasePrice', 'openingQty'].map((k) => ({ key: k, label: k }));
+const COLS = ['sku', 'name', 'categories', 'sellingPrice', 'purchasePrice', 'openingQty', 'shop'].map((k) => ({ key: k, label: k }));
 async function uploadXlsx(rows) {
   const { buildXlsx } = await import('../src/lib.js');
   const fd = new FormData();
@@ -227,16 +241,18 @@ test('Excel import is all-or-nothing and creates opening movements', async () =>
   assert.match(bad.data.errors.join(), /SAR001 already exists/);
   assert.equal(await Product.exists({ sku: 'NEW1' }), null);
   const good = await uploadXlsx([
-    { sku: 'NEW1', name: 'Saree, A', category: 'Saree', sellingPrice: 1000, purchasePrice: 500.5, openingQty: 3 },
-    { sku: 'NEW2', name: 'Blouse B', category: 'Blouse', sellingPrice: 450, openingQty: 0 },
+    { sku: 'NEW1', name: 'Saree, A', categories: 'Saree, Wedding', sellingPrice: 1000, purchasePrice: 500.5, openingQty: 3, shop: 'S2' },
+    { sku: 'NEW2', name: 'Blouse B', categories: 'Blouse', sellingPrice: 450, openingQty: 0 },
   ]);
   assert.equal(good.status, 201, JSON.stringify(good.data));
   assert.equal(good.data.imported, 2);
   const n1 = await Product.findOne({ sku: 'NEW1' }).lean();
   assert.equal(n1.name, 'Saree, A');
   assert.equal(n1.purchasePrice, 50050);
-  assert.equal(n1.stockQty, 3);
-  assert.ok(await StockMovement.exists({ productId: n1._id, type: 'OPENING', qtyChange: 3 }));
+  assert.deepEqual(n1.categories, ['Saree', 'Wedding']);
+  assert.equal(n1.stock.S2.available, 3);
+  assert.equal(n1.stock.S1.available, 0);
+  assert.ok(await StockMovement.exists({ productId: n1._id, shop: 'S2', type: 'OPENING', 'change.available': 3 }));
   const notExcel = new FormData();
   notExcel.append('file', new Blob(['sku,name']), 'x.csv');
   const r = await fetch(base + '/api/v1/products/import', { method: 'POST', headers: { Cookie: cookies.admin }, body: notExcel });
@@ -247,8 +263,8 @@ test('reports and Excel export respond', async () => {
   const dash = await ok('admin', 'GET', '/reports/dashboard');
   assert.ok(dash.stock.products > 0);
   const stock = await ok('admin', 'GET', '/reports/stock');
-  assert.ok(stock.totals.pieces > 0);
-  for (const path of ['/reports/stock?format=xlsx', '/reports/products?format=xlsx', '/reports/parties?format=xlsx', '/sales?format=xlsx', '/products/import-template']) {
+  assert.ok(stock.totals.available > 0);
+  for (const path of ['/reports/stock?format=xlsx', '/reports/stock?shop=S2&format=xlsx', '/reports/slow-moving?format=xlsx', '/stock/damages?format=xlsx', '/expenses?format=xlsx', '/reports/products?format=xlsx', '/reports/parties?format=xlsx', '/sales?format=xlsx', '/products/import-template']) {
     const res = await fetch(base + '/api/v1' + path, { headers: { Cookie: cookies.admin } });
     assert.equal(res.status, 200, path);
     assert.match(res.headers.get('content-type'), /spreadsheetml/, path);
@@ -295,16 +311,133 @@ test('pagination and sorting: pages, totals, sort direction, sales summary acros
 });
 
 test('Quick Sale feed: paged, in-stock first, operator never sees cost', async () => {
-  const first = await ok('papa', 'GET', '/products?page=1&pageSize=5&sort=recent');
+  const first = await ok('papa', 'GET', '/products?page=1&pageSize=5&sort=recent&shop=S1');
   assert.equal(first.items.length, 5);
   assert.ok(first.total > 5);
   assert.equal(first.items[0].purchasePrice, undefined, 'cost hidden from operator');
   const all = [];
   for (let page = 1; page <= Math.ceil(first.total / 5); page++) {
-    all.push(...(await ok('papa', 'GET', `/products?page=${page}&pageSize=5&sort=recent`)).items);
+    all.push(...(await ok('papa', 'GET', `/products?page=${page}&pageSize=5&sort=recent&shop=S1`)).items);
   }
   assert.equal(all.length, first.total, 'infinite scroll reaches every product');
   assert.equal(new Set(all.map((p) => p._id)).size, all.length, 'no duplicates across pages');
-  const firstOut = all.findIndex((p) => p.stockQty === 0);
-  assert.ok(firstOut === -1 || all.slice(firstOut).every((p) => p.stockQty === 0), 'in-stock items come before out-of-stock');
+  const avail = (p) => p.stock.S1.available;
+  const firstOut = all.findIndex((p) => avail(p) === 0);
+  assert.ok(firstOut === -1 || all.slice(firstOut).every((p) => avail(p) === 0), 'in-stock items come before out-of-stock');
+});
+
+test('two shops: stock and sales are separate; selling from the wrong shop is blocked', async () => {
+  const p = await ok('admin', 'POST', '/products', { sku: 'CHL1', name: 'Mirror Choli', categories: ['Choli', 'Navratri'], workType: 'Mirror work', sellingPrice: 150000, openingQty: 4, openingShop: 'S2' });
+  ctx.choli = p._id;
+  assert.equal(p.stock.S2.available, 4);
+  const wrong = await sale('papa', [{ productId: p._id, qty: 1 }]); // shop S1
+  assert.equal(wrong.status, 409, 'S1 has none even though S2 has 4');
+  assert.match(wrong.data.error, /Arihant Saree & Blouse: only 0 available/);
+  assert.equal((await sale('papa', [{ productId: p._id, qty: 1 }], { shop: 'S2' })).status, 201);
+  const after = await stockOf(p._id, 'S2');
+  assert.equal(after.available, 3);
+  assert.equal(after.sold, 1);
+  assert.equal((await call('papa', 'POST', '/sales', { idempotencyKey: 'no-shop-1', paymentMethod: 'CASH', items: [{ productId: p._id, qty: 1 }] })).status, 400, 'shop required');
+  const s2Sales = await ok('admin', 'GET', '/sales?shop=S2');
+  assert.ok(s2Sales.length >= 1 && s2Sales.every((x) => x.shop === 'S2'));
+});
+
+test('reserved and damaged pieces are never sellable; release makes them sellable again', async () => {
+  const id = ctx.choli; // S2: 3 available
+  const c = await ok('admin', 'POST', '/customers', { name: 'Kavita' });
+  const b = await ok('admin', 'POST', '/stock/reservations', { productId: id, shop: 'S2', qty: 2, customerId: c._id });
+  assert.equal(b.customerName, 'Kavita');
+  await ok('admin', 'POST', '/stock/damages', { productId: id, shop: 'S2', qty: 1, reason: 'mirror broken', responsible: 'Ramesh' });
+  let s = await stockOf(id, 'S2');
+  assert.deepEqual([s.available, s.reserved, s.damaged], [0, 2, 1]);
+  assert.equal((await sale('papa', [{ productId: id, qty: 1 }], { shop: 'S2' })).status, 409, 'reserved + damaged not sellable');
+  const reg = (await ok('admin', 'GET', '/stock/damages?shop=S2&status=PENDING')).items.find((d) => String(d.productId) === String(id));
+  assert.equal(reg.responsible, 'Ramesh');
+  await ok('admin', 'POST', `/stock/reservations/${b._id}/release`, {});
+  assert.equal((await call('admin', 'POST', `/stock/reservations/${b._id}/release`, {})).status, 409, 'release once');
+  s = await stockOf(id, 'S2');
+  assert.deepEqual([s.available, s.reserved], [2, 0]);
+  assert.equal((await sale('papa', [{ productId: id, qty: 2 }], { shop: 'S2' })).status, 201);
+  await ok('admin', 'POST', `/stock/damages/${reg._id}/resolve`, { status: 'WRITTEN_OFF', note: 'not repairable' });
+  s = await stockOf(id, 'S2');
+  assert.deepEqual([s.available, s.damaged, s.sold], [0, 0, 3]);
+});
+
+test('transfer: pieces in transit are not sellable at either shop until received', async () => {
+  const id = ctx.sar001;
+  const s1Before = (await stockOf(id, 'S1')).available;
+  assert.equal((await call('admin', 'POST', '/stock/transfers', { fromShop: 'S1', toShop: 'S1', items: [{ productId: id, qty: 1 }] })).status, 400);
+  const t = await ok('admin', 'POST', '/stock/transfers', { fromShop: 'S1', toShop: 'S2', items: [{ productId: id, qty: 3 }] });
+  assert.equal(t.status, 'SENT');
+  assert.equal(t.items[0].sku, 'SAR001');
+  assert.equal((await stockOf(id, 'S1')).available, s1Before - 3);
+  assert.equal((await stockOf(id, 'S2')).inTransit, 3);
+  assert.equal((await sale('papa', [{ productId: id, qty: 1 }], { shop: 'S2' })).status, 409, 'in-transit not sellable at destination');
+  await ok('admin', 'POST', `/stock/transfers/${t._id}/receive`, {});
+  assert.equal((await call('admin', 'POST', `/stock/transfers/${t._id}/receive`, {})).status, 409, 'receive once');
+  const s2 = await stockOf(id, 'S2');
+  assert.deepEqual([s2.available, s2.inTransit], [3, 0]);
+  const t2 = await ok('admin', 'POST', '/stock/transfers', { fromShop: 'S2', toShop: 'S1', items: [{ productId: id, qty: 1 }] });
+  await ok('admin', 'POST', `/stock/transfers/${t2._id}/cancel`, { reason: 'sent by mistake' });
+  assert.equal((await stockOf(id, 'S2')).available, 3, 'cancel puts pieces back at source');
+  assert.equal((await stockOf(id, 'S1')).inTransit, 0);
+});
+
+test('variants: one form creates a SKU per colour and size, each with its own stock', async () => {
+  const out = await ok('admin', 'POST', '/products/variants', {
+    baseSku: 'BLX', name: 'Silk Blouse', categories: ['Blouse'], sellingPrice: 90000, openingShop: 'S2',
+    variants: [{ colour: 'Red', size: 'M', openingQty: 2 }, { colour: 'Red', size: 'L', openingQty: 1 }, { colour: 'Navy Blue', size: 'M', openingQty: 0 }],
+  });
+  assert.deepEqual(out.map((p) => p.sku), ['BLX-RED-M', 'BLX-RED-L', 'BLX-NAVYBLUE-M']);
+  assert.ok(out.every((p) => p.groupName === 'Silk Blouse'));
+  assert.deepEqual(out.map((p) => p.stock.S2.available), [2, 1, 0]);
+  assert.equal(out[2].name, 'Silk Blouse Navy Blue M');
+});
+
+test('udhaar part payment and advance: balance shows what is owed or held', async () => {
+  const c = await ok('papa', 'POST', '/customers', { name: 'Sunita' });
+  const s = await sale('papa', [{ productId: ctx.sar001, qty: 1, finalPrice: 200000 }], { paymentMethod: 'UDHAAR', customerId: c._id, paidNow: 50000, paidNowMethod: 'UPI' });
+  assert.equal(s.status, 201, JSON.stringify(s.data));
+  assert.equal(s.data.paidNow, 50000);
+  assert.equal((await ok('papa', 'GET', `/customers/${c._id}`)).balance, 150000, 'operator sees udhaar left');
+  assert.equal((await sale('papa', [{ productId: ctx.sar001, qty: 1 }], { paidNow: 100 })).status, 400, 'part payment only on udhaar');
+  await ok('papa', 'POST', `/customers/${c._id}/payments`, { amount: 200000, method: 'CASH' });
+  assert.equal((await ok('admin', 'GET', `/customers/${c._id}`)).balance, -50000, 'paid more than owed = advance');
+  assert.equal((await call('papa', 'POST', `/customers/${c._id}/payments`, { amount: 100, method: 'BANK' })).status, 400, 'operator: cash/UPI only');
+  const dash = await ok('admin', 'GET', '/reports/dashboard');
+  assert.ok(dash.parties.advance >= 150000, 'Meena (return credit) + Sunita advances');
+});
+
+test('purchase payment at order: supplier remaining balance per purchase', async () => {
+  const pur = await ok('admin', 'POST', '/purchases', {
+    supplierId: ctx.supplier, status: 'ORDERED', items: [{ productId: ctx.choli, orderedQty: 5, unitCost: 60000 }],
+    payment: { amount: 100000, method: 'UPI' },
+  });
+  let d = await ok('admin', 'GET', `/purchases/${pur._id}`);
+  assert.deepEqual([d.paid, d.remaining], [100000, 200000]);
+  await ok('admin', 'POST', `/purchases/${pur._id}/payments`, { amount: 50000, method: 'CASH' });
+  d = await ok('admin', 'GET', `/purchases/${pur._id}`);
+  assert.equal(d.remaining, 150000);
+  assert.equal(d.payments.length, 2);
+  const dash = await ok('admin', 'GET', '/reports/dashboard');
+  assert.ok(dash.stock.purchaseIncoming >= 5, 'ordered pieces show as incoming');
+});
+
+test('expenses: shop-wise records reduce net profit', async () => {
+  const from = '2026-01-01', to = '2100-01-01';
+  const before = await ok('admin', 'GET', `/reports/summary?from=${from}&to=${to}&shop=S1`);
+  await ok('admin', 'POST', '/expenses', { shop: 'S1', category: 'RENT', amount: 1500000, note: 'Nov rent' });
+  await ok('admin', 'POST', '/expenses', { shop: 'S2', category: 'ELECTRICITY', amount: 200000 });
+  assert.equal((await call('admin', 'POST', '/expenses', { shop: 'S1', category: 'PARTY', amount: 1 })).status, 400);
+  assert.equal((await call('papa', 'GET', '/expenses')).status, 403);
+  const after = await ok('admin', 'GET', `/reports/summary?from=${from}&to=${to}&shop=S1`);
+  assert.equal(after.expenses - before.expenses, 1500000, 'S1 filter excludes S2 expense');
+  assert.equal(after.netProfit, after.estGrossProfit - after.expenses);
+  const list = await ok('admin', 'GET', '/expenses?page=1');
+  assert.equal(list.summary.total, 1700000);
+  const s2 = await ok('admin', 'GET', '/reports/dashboard?shop=S2');
+  assert.equal(s2.shop, 'S2');
+  assert.ok(s2.monthExpenses >= 200000);
+  const slow = await ok('admin', 'GET', '/reports/slow-moving?days=30');
+  assert.ok(slow.items.every((x) => x.available > 0 && x.soldQty === 0));
 });

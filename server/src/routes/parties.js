@@ -97,11 +97,13 @@ function partyRouter(Model, partyType) {
     res.status(201).json(party);
   });
 
-  r.get('/:id', requireAdmin, async (req, res) => {
+  // Operator may look up one customer's udhaar/advance at the counter.
+  r.get('/:id', operatorOk, async (req, res) => {
     parse(oid, req.params.id);
     const party = await Model.findById(req.params.id).lean();
     if (!party) fail(404, 'Not found');
     const [withBal] = await withBalances(partyType, [party]);
+    if (!isAdmin(req)) return res.json({ _id: withBal._id, name: withBal.name, phone: withBal.phone, balance: withBal.balance });
     res.json(withBal);
   });
 
@@ -120,14 +122,17 @@ function partyRouter(Model, partyType) {
     res.json(party);
   });
 
-  r.post('/:id/payments', requireAdmin, async (req, res) => {
+  // Operator may take a customer's udhaar payment or advance at the counter (cash/UPI, dated now).
+  r.post('/:id/payments', operatorOk, async (req, res) => {
     parse(oid, req.params.id);
+    const admin = isAdmin(req);
     const body = parse(z.object({
       amount: money.min(1, 'amount must be more than 0'),
-      method: z.enum(['CASH', 'UPI', 'BANK', 'CREDIT_NOTE']),
+      method: admin ? z.enum(['CASH', 'UPI', 'BANK', 'CREDIT_NOTE']) : z.enum(['CASH', 'UPI']),
       date: z.coerce.date().optional(),
       note: text,
     }), req.body);
+    if (!admin) delete body.date;
     if (!(await Model.exists({ _id: req.params.id }))) fail(404, 'Not found');
     const payment = await Payment.create({
       ...body,

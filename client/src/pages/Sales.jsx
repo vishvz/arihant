@@ -5,6 +5,7 @@ import {
   Badge, Button, Card, Empty, ErrorState, ExportButton, ErrorText, Field, Input, Modal, PageHeader, Pagination, Select, Table, TableSkeleton, Td, Toolbar,
   useAction, useToast,
 } from '../ui.jsx';
+import { ShopSwitch, useShop } from '../App.jsx';
 
 const PRESETS = [
   ['Today', () => [new Date(), new Date()]],
@@ -13,6 +14,7 @@ const PRESETS = [
 ];
 
 export default function Sales() {
+  const { shop, setShop, shops, name } = useShop('shop.filter', true);
   const [range, setRange] = useState({ from: toInputDate(addDays(new Date(), -6)), to: toInputDate(new Date()) });
   const [filter, setFilter] = useState({ q: '', paymentMethod: '', status: '' });
   const [open, setOpen] = useState(null);
@@ -22,7 +24,7 @@ export default function Sales() {
   const params = {
     from: startOfDay(new Date(range.from + 'T00:00:00')).toISOString(),
     to: addDays(startOfDay(new Date(range.to + 'T00:00:00')), 1).toISOString(),
-    q: search, paymentMethod: filter.paymentMethod, status: filter.status,
+    q: search, paymentMethod: filter.paymentMethod, status: filter.status, shop,
   };
   const list = useListQuery('/sales', params, { sort: 'saleDate', dir: 'desc' });
   const { data, rows, error, loading, reload } = list;
@@ -36,6 +38,7 @@ export default function Sales() {
         <Button variant="outline" icon={FilePen} to="/sell?paper=1">Enter paper slip</Button>
         <ExportButton href={`/api/v1/sales?${exportQs}&format=xlsx`} />
       </PageHeader>
+      <ShopSwitch value={shop} onChange={setShop} shops={shops} allowAll className="mb-3 max-w-full overflow-x-auto" />
       <Toolbar>
         <div className="flex w-full flex-wrap gap-1 sm:w-auto" role="group" aria-label="Date range">
           {PRESETS.map(([label, fn]) => (
@@ -82,10 +85,10 @@ export default function Sales() {
             return [
               <tr key={s._id} className={`cursor-pointer transition-colors hover:bg-stone-50/70 ${isOpen ? 'bg-stone-50/70' : ''} ${s.status === 'CANCELLED' ? 'text-stone-400' : ''}`} onClick={() => setOpen(isOpen ? null : s._id)}>
                 <Td className="whitespace-nowrap text-xs text-stone-500">{fmtDateTime(s.saleDate)}</Td>
-                <Td className="whitespace-nowrap font-medium">{s.invoiceNumber}{s.source === 'PAPER' && <div><Badge tone="gold">Slip {s.paperSlipNo}</Badge></div>}</Td>
+                <Td className="whitespace-nowrap font-medium">{s.invoiceNumber}{!shop && <div className="text-xs font-normal text-stone-500">{name(s.shop)}</div>}{s.source === 'PAPER' && <div><Badge tone="gold">Slip {s.paperSlipNo}</Badge></div>}</Td>
                 <Td className="min-w-40 max-w-xs text-xs text-stone-600"><span className="line-clamp-2">{s.items.map((i) => `${i.sku} × ${i.qty}`).join(', ')}</span></Td>
                 <Td className="whitespace-nowrap">{s.customerId?.name || <span className="text-stone-400">Walk-in</span>}</Td>
-                <Td>{METHOD_LABEL[s.paymentMethod]}</Td>
+                <Td>{METHOD_LABEL[s.paymentMethod]}{s.paidNow > 0 && <div className="text-xs text-stone-500">{rupees(s.paidNow)} paid now</div>}</Td>
                 <Td className="whitespace-nowrap font-semibold">
                   <span className={s.status === 'CANCELLED' ? 'line-through' : ''}>{rupees(s.totalAmount)}</span>
                   {returned > 0 && <div className="text-xs font-normal text-sindoor">−{rupees(returned)} returned</div>}
@@ -165,6 +168,7 @@ function ReturnModal({ sale, onClose, onDone }) {
   const [qty, setQty] = useState({});
   const [disposition, setDisposition] = useState('RESTOCK');
   const [reason, setReason] = useState('');
+  const [responsible, setResponsible] = useState('');
   const { busy, error, run } = useAction();
   const toast = useToast();
   const submit = (e) => {
@@ -172,9 +176,9 @@ function ReturnModal({ sale, onClose, onDone }) {
     const items = Object.entries(qty).map(([itemId, q]) => ({ itemId, qty: Number(q) })).filter((i) => i.qty > 0);
     run(async () => {
       if (!items.length) throw new Error('Enter how many pieces came back');
-      await api(`/sales/${sale._id}/return`, { method: 'POST', body: { items, disposition, reason } });
+      await api(`/sales/${sale._id}/return`, { method: 'POST', body: { items, disposition, reason, responsible } });
       const n = items.reduce((s, i) => s + i.qty, 0);
-      toast(`Return recorded: ${n} piece${n === 1 ? '' : 's'} ${disposition === 'RESTOCK' ? 'back on sale' : 'kept aside as damaged'}`);
+      toast(`Return recorded: ${n} piece${n === 1 ? '' : 's'} ${disposition === 'RESTOCK' ? 'back on sale' : 'added to damage register'}`);
       onDone();
       onClose();
     });
@@ -196,9 +200,10 @@ function ReturnModal({ sale, onClose, onDone }) {
         <Field label="Condition">
           <Select value={disposition} onChange={(e) => setDisposition(e.target.value)}>
             <option value="RESTOCK">Good: put back on sale</option>
-            <option value="DAMAGED">Damaged: keep aside, not for sale</option>
+            <option value="DAMAGED">Damaged: goes to damage register, not for sale</option>
           </Select>
         </Field>
+        {disposition === 'DAMAGED' && <Field label="Checked by"><Input value={responsible} onChange={(e) => setResponsible(e.target.value)} placeholder="Staff name (optional)" /></Field>}
         <Field label="Reason" required><Input value={reason} onChange={(e) => setReason(e.target.value)} required minLength={3} placeholder="e.g. wrong colour" /></Field>
         {sale.paymentMethod === 'UDHAAR' && <p className="rounded-lg bg-stone-50 px-3 py-2 text-xs text-stone-600">The returned value comes off the customer&rsquo;s Udhaar automatically.</p>}
         <ErrorText>{error}</ErrorText>

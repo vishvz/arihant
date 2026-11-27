@@ -1,9 +1,9 @@
 import { createContext, useContext, useEffect, useState } from 'react';
 import { Navigate, NavLink, Outlet, Route, Routes, useLocation } from 'react-router-dom';
-import { api, useOnline } from './lib.js';
+import { api, useOnline, stored } from './lib.js';
 import { Button, ErrorText, FeedbackProvider, Field, Input, Loading, useAction } from './ui.jsx';
 import {
-  ChartColumn, KeyRound, LayoutDashboard, Loader2, LogIn, LogOut, Menu, ReceiptText, Shirt, ShoppingBag, Store, Truck, Users as UsersIcon, WifiOff, X,
+  ArrowLeftRight, ChartColumn, KeyRound, LayoutDashboard, Loader2, LogIn, LogOut, Menu, ReceiptText, Shirt, ShoppingBag, Store, Truck, Users as UsersIcon, WalletCards, WifiOff, X,
 } from 'lucide-react';
 import Dashboard from './pages/Dashboard.jsx';
 import { ProductList, ProductForm, ProductDetail } from './pages/Products.jsx';
@@ -13,6 +13,8 @@ import Sales from './pages/Sales.jsx';
 import Reports from './pages/Reports.jsx';
 import Users from './pages/Users.jsx';
 import QuickSale from './pages/QuickSale.jsx';
+import Stock from './pages/Stock.jsx';
+import Expenses from './pages/Expenses.jsx';
 
 const AuthContext = createContext(null);
 export const useAuth = () => useContext(AuthContext);
@@ -55,6 +57,8 @@ export default function App() {
             <Route path="customers/:id" element={<PartyDetail type="customers" />} />
             <Route path="suppliers" element={<PartyList type="suppliers" />} />
             <Route path="suppliers/:id" element={<PartyDetail type="suppliers" />} />
+            <Route path="stock" element={<Stock />} />
+            <Route path="expenses" element={<Expenses />} />
             <Route path="reports" element={<Reports />} />
             <Route path="users" element={<Users />} />
             <Route path="*" element={<Navigate to="/" replace />} />
@@ -66,13 +70,43 @@ export default function App() {
   );
 }
 
+/**
+ * Current shop, remembered per phone under `key`. allowAll adds '' (= All shops) for admin filters;
+ * Quick Sale always has one real shop.
+ */
+export function useShop(key = 'shop.sell', allowAll = false) {
+  const { user } = useAuth();
+  const shops = user.shops;
+  const [shop, setShopState] = useState(() => stored.get(key));
+  const valid = (allowAll && shop === '') || shops.some((s) => s.code === shop) ? shop : (allowAll ? '' : shops[0].code);
+  const setShop = (v) => { stored.set(key, v); setShopState(v); };
+  const name = (code) => shops.find((s) => s.code === code)?.name || (code === 'COMMON' ? 'Both shops' : code);
+  return { shop: valid, setShop, shops, name };
+}
+
+export function ShopSwitch({ value, onChange, shops, allowAll, className = '' }) {
+  const options = [...(allowAll ? [{ code: '', name: 'All shops' }] : []), ...shops];
+  return (
+    <div role="radiogroup" aria-label="Shop" className={`inline-flex rounded-xl bg-stone-100 p-1 ${className}`}>
+      {options.map((s) => (
+        <button
+          key={s.code} type="button" role="radio" aria-checked={value === s.code} onClick={() => onChange(s.code)}
+          className={`rounded-lg px-3 py-1.5 text-sm font-medium transition-colors ${value === s.code ? 'bg-white text-brand-800 shadow-sm' : 'text-stone-600 hover:text-stone-900'}`}
+        >
+          {s.name}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function Brand({ small, light }) {
   return (
     <div className="flex items-center gap-2.5">
       <span className={`grid shrink-0 place-items-center rounded-lg bg-brand-900 font-display text-gold-300 ${small ? 'h-9 w-9 text-xl' : 'h-12 w-12 text-3xl'}`} aria-hidden="true">A</span>
       <div className="leading-tight">
         <div className={`font-display ${light ? 'text-white' : 'text-brand-900'} ${small ? 'text-xl' : 'text-3xl'}`}>Arihant</div>
-        <div className={`${light ? 'text-white/70' : 'text-stone-500'} ${small ? 'text-xs' : 'text-sm'}`}>Saree &amp; Blouse</div>
+        <div className={`${light ? 'text-white/70' : 'text-stone-500'} ${small ? 'text-xs' : 'text-sm'}`}>Saree · Blouse · Choli</div>
       </div>
     </div>
   );
@@ -123,8 +157,8 @@ function Login({ onLogin }) {
 const NAV = [
   { items: [['/', 'Dashboard', LayoutDashboard]] },
   { title: 'Selling', items: [['/sell', 'Quick Sale', ShoppingBag], ['/sales', 'Sales', ReceiptText], ['/customers', 'Customers', UsersIcon]] },
-  { title: 'Stock', items: [['/products', 'Products', Shirt], ['/purchases', 'Purchases', Truck], ['/suppliers', 'Suppliers', Store]] },
-  { title: 'Insights', items: [['/reports', 'Reports', ChartColumn]] },
+  { title: 'Stock', items: [['/products', 'Products', Shirt], ['/stock', 'Transfers & damage', ArrowLeftRight], ['/purchases', 'Purchases', Truck], ['/suppliers', 'Suppliers', Store]] },
+  { title: 'Money', items: [['/expenses', 'Expenses', WalletCards], ['/reports', 'Reports', ChartColumn]] },
   { title: 'Settings', items: [['/users', 'Staff & logins', KeyRound]] },
 ];
 

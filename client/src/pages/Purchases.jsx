@@ -1,11 +1,15 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Check, ExternalLink, Loader2, PackageCheck, PackagePlus, Pencil, Search, Trash2, Truck, XCircle } from 'lucide-react';
-import { api, rupees, useApi, useListQuery, fmtDate, toInputDate } from '../lib.js';
+import { Check, ExternalLink, IndianRupee, Loader2, PackageCheck, PackagePlus, Pencil, Search, Trash2, Truck, XCircle } from 'lucide-react';
+import { api, rupees, useApi, useListQuery, fmtDate, toInputDate, dateInputToIso, bucket, METHOD_LABEL } from '../lib.js';
 import {
   Button, Card, Empty, ErrorState, ErrorText, Field, FileButton, FormSection, Input, Loading, MoneyInput, PageHeader, Pagination, Select,
-  STATUS_LABEL, StatusBadge, Table, TableSkeleton, Td, Textarea, Toolbar, useAction, useConfirm, useToast,
+  Modal, STATUS_LABEL, StatusBadge, Table, TableSkeleton, Td, Textarea, Toolbar, useAction, useConfirm, useToast,
 } from '../ui.jsx';
+import { useAuth } from '../App.jsx';
+
+// Supplier payments: "Online" covers UPI; bank transfer kept separate for the ledger.
+const PAY_METHODS = [['CASH', 'Cash'], ['UPI', 'Online / UPI'], ['BANK', 'Bank transfer']];
 
 export function PurchaseList() {
   const [status, setStatus] = useState('');
@@ -31,7 +35,7 @@ export function PurchaseList() {
       ) : (
         <Table
           head={[{ label: 'Date', key: 'purchaseDate', firstDir: 'desc' }, { label: 'Purchase', key: 'purchaseNumber', firstDir: 'desc' }, 'Supplier', 'Parcel / LR', 'Received',
-            { label: 'Amount', key: 'totalAmount', firstDir: 'desc' }, { label: 'Status', key: 'status' }]}
+            { label: 'Amount', key: 'totalAmount', firstDir: 'desc' }, 'Paid', 'Balance', { label: 'Status', key: 'status' }]}
           {...list.sortProps} footer={<Pagination {...list.pageProps} />}
         >
           {rows?.map((p) => {
@@ -45,6 +49,8 @@ export function PurchaseList() {
                 <Td className="text-stone-600">{p.parcelNumber || <span className="text-stone-300">None</span>}</Td>
                 <Td className="whitespace-nowrap tabular-nums">{got} of {of}</Td>
                 <Td className="whitespace-nowrap font-medium">{rupees(p.totalAmount)}</Td>
+                <Td className="whitespace-nowrap text-stone-600">{rupees(p.paid)}</Td>
+                <Td className={`whitespace-nowrap font-medium ${p.remaining > 0 ? 'text-sindoor' : 'text-stone-400'}`}>{rupees(p.remaining)}</Td>
                 <Td><StatusBadge status={p.status} /></Td>
               </tr>
             );
@@ -55,13 +61,14 @@ export function PurchaseList() {
   );
 }
 
-function ProductPicker({ onPick }) {
+// Search-and-pick a product. With `shop`, shows that shop's available pieces.
+export function ProductPicker({ onPick, shop = '', placeholder = 'Search a product by name or SKU to add it…' }) {
   const [q, setQ] = useState('');
   const { data } = useApi(q.trim().length >= 1 ? `/products?q=${encodeURIComponent(q.trim())}&limit=8` : null);
   return (
     <div className="relative">
       <Search size={16} className="pointer-events-none absolute left-3 top-[20px] -translate-y-1/2 text-stone-400" aria-hidden="true" />
-      <Input type="search" className="pl-9" aria-label="Add product line" placeholder="Search a product by name or SKU to add it…" value={q} onChange={(e) => setQ(e.target.value)} />
+      <Input type="search" className="pl-9" aria-label="Add product line" placeholder={placeholder} value={q} onChange={(e) => setQ(e.target.value)} />
       {q && data && (
         <ul className="absolute z-20 mt-1 max-h-64 w-full overflow-y-auto rounded-xl border border-stone-200 bg-white p-1 shadow-xl shadow-stone-900/10">
           {data.length === 0 && <li className="px-3 py-2 text-sm text-stone-500">No match. <Link to="/products/new" target="_blank" className="font-medium text-brand-700 underline">Create the product</Link> in a new tab, then search again.</li>}
@@ -69,7 +76,7 @@ function ProductPicker({ onPick }) {
             <li key={p._id}>
               <button type="button" className="flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-sm hover:bg-brand-50" onClick={() => { onPick(p); setQ(''); }}>
                 <span><b className="font-medium">{p.sku}</b> <span className="text-stone-600">{p.name}</span></span>
-                <span className="shrink-0 text-xs text-stone-500">{p.stockQty} in stock</span>
+                <span className="shrink-0 text-xs text-stone-500">{bucket(p, 'available', shop)} available</span>
               </button>
             </li>
           ))}
@@ -79,7 +86,7 @@ function ProductPicker({ onPick }) {
   );
 }
 
-const blank = () => ({ supplierId: '', invoiceNo: '', parcelNumber: '', purchaseDate: toInputDate(new Date()), status: 'IN_TRANSIT', transportCharges: 0, otherCharges: 0, notes: '', attachmentUrl: '', items: [] });
+const blank = () => ({ supplierId: '', invoiceNo: '', parcelNumber: '', purchaseDate: toInputDate(new Date()), status: 'IN_TRANSIT', transportCharges: 0, otherCharges: 0, notes: '', attachmentUrl: '', items: [], payAmount: '', payMethod: 'CASH' });
 
 export function PurchaseForm() {
   const { id } = useParams();
@@ -117,6 +124,10 @@ export function PurchaseForm() {
         notes: form.notes, attachmentUrl: form.attachmentUrl,
         items: form.items.map((l) => ({ productId: l.productId, orderedQty: Number(l.orderedQty), unitCost: Number(l.unitCost) || 0 })),
       };
+      if (!id && Number(form.payAmount) > 0) {
+        if (Number(form.payAmount) > goods + charges) throw new Error('Payment is more than the purchase total');
+        body.payment = { amount: Number(form.payAmount), method: form.payMethod };
+      }
       const saved = id ? await api(`/purchases/${id}`, { method: 'PATCH', body }) : await api('/purchases', { method: 'POST', body });
       toast(id ? 'Purchase saved' : `Purchase ${saved.purchaseNumber} created`);
       navigate(`/purchases/${saved._id}`);
@@ -192,6 +203,16 @@ export function PurchaseForm() {
             <div className="flex justify-between border-t border-stone-100 pt-2 text-base font-semibold"><dt>Total</dt><dd>{rupees(goods + charges)}</dd></div>
           </dl>
           <p className="text-xs text-stone-500">Charges are spread over the pieces to work out each piece&rsquo;s landed cost.</p>
+          {!id && (
+            <div className="space-y-3 border-t border-stone-100 pt-4">
+              <h3 className="text-sm font-semibold text-stone-900">Payment made now <span className="font-normal text-stone-500">(optional)</span></h3>
+              <MoneyInput aria-label="Amount paid to supplier" value={form.payAmount} onChange={set('payAmount')} />
+              <Select aria-label="Paid by" value={form.payMethod} onChange={set('payMethod')}>
+                {PAY_METHODS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+              </Select>
+              <div className="flex justify-between text-sm"><span className="text-stone-500">Remaining to supplier</span><span className="font-semibold">{rupees(Math.max(0, goods + charges - (Number(form.payAmount) || 0)))}</span></div>
+            </div>
+          )}
         </Card>
       </div>
       <div className="sticky bottom-0 z-10 -mx-4 mt-4 border-t border-stone-200/80 bg-cream/95 px-4 py-3 backdrop-blur md:-mx-8 md:px-8">
@@ -208,7 +229,11 @@ export function PurchaseForm() {
 export function PurchaseDetail() {
   const { id } = useParams();
   const { data: p, error, loading, reload } = useApi(`/purchases/${id}`);
+  const { user } = useAuth();
   const [counts, setCounts] = useState({});
+  const [shop, setShop] = useState('');
+  const [responsible, setResponsible] = useState('');
+  const [paying, setPaying] = useState(false);
   const action = useAction();
   const toast = useToast();
   const confirm = useConfirm();
@@ -222,8 +247,9 @@ export function PurchaseDetail() {
   const entered = p.items.reduce((s, l) => s + (Number(counts[l._id]?.good) || 0) + (Number(counts[l._id]?.damaged) || 0), 0);
 
   const receive = (closeShort = false) => action.run(async () => {
+    if (!closeShort && !shop) throw new Error('Choose the shop receiving this parcel');
     const items = p.items.map((l) => ({ itemId: l._id, receivedQty: Number(counts[l._id]?.good) || 0, damagedQty: Number(counts[l._id]?.damaged) || 0 }));
-    await api(`/purchases/${id}/receive`, { method: 'POST', body: { items, closeShort } });
+    await api(`/purchases/${id}/receive`, { method: 'POST', body: { items, closeShort, shop: shop || user.shops[0].code, responsible } });
     setCounts({});
     toast(closeShort ? 'Purchase closed' : `${entered} pieces received`);
     reload();
@@ -269,6 +295,22 @@ export function PurchaseDetail() {
             <dt className="text-stone-500">Total bill</dt>
             <dd className="mt-0.5"><span className="font-semibold">{rupees(p.totalAmount)}</span> <span className="text-xs text-stone-500">incl. {rupees(p.transportCharges + p.otherCharges)} charges</span></dd>
           </div>
+          <div><dt className="text-stone-500">Paid</dt><dd className="mt-0.5 font-medium">{rupees(p.paid)}</dd></div>
+          <div>
+            <dt className="text-stone-500">Remaining for this purchase</dt>
+            <dd className={`mt-0.5 font-semibold ${p.remaining > 0 ? 'text-sindoor' : 'text-brand-700'}`}>{rupees(p.remaining)}</dd>
+          </div>
+          <div className="sm:col-span-2 lg:col-span-2 flex items-end">
+            {p.status !== 'CANCELLED' && p.remaining > 0 && <Button variant="outline" icon={IndianRupee} onClick={() => setPaying(true)}>Record payment</Button>}
+          </div>
+          {p.payments?.length > 0 && (
+            <div className="sm:col-span-2 lg:col-span-4">
+              <dt className="text-stone-500">Payments</dt>
+              <dd className="mt-1 flex flex-wrap gap-2">
+                {p.payments.map((x) => <span key={x._id} className="rounded-md bg-stone-50 px-2 py-1 text-xs ring-1 ring-stone-200">{fmtDate(x.date)} · {METHOD_LABEL[x.method]} · <b>{rupees(x.amount)}</b></span>)}
+              </dd>
+            </div>
+          )}
           {(p.attachmentUrl || p.notes) && (
             <div className="sm:col-span-2 lg:col-span-4">
               {p.attachmentUrl && <a href={p.attachmentUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-medium text-brand-700 hover:underline">View invoice attachment <ExternalLink size={13} /></a>}
@@ -280,7 +322,18 @@ export function PurchaseDetail() {
 
       <div>
         <h2 className="text-base font-semibold text-stone-900">{open ? 'Receive parcel' : 'Items'}</h2>
-        {open && <p className="mb-3 text-sm text-stone-500">Count each product, then enter good and damaged pieces. Only good pieces go on sale; anything not entered stays pending for a later delivery.</p>}
+        {open && <p className="mb-3 text-sm text-stone-500">Purchasing is common for both shops. Choose which shop is receiving the parcel, count each product, then enter good and damaged pieces. Good pieces become Available in that shop; damaged pieces go to the damage register. Anything not entered stays pending.</p>}
+        {open && (
+          <div className="mb-3 grid gap-3 sm:grid-cols-2 lg:max-w-2xl">
+            <Field label="Receiving shop" required>
+              <Select value={shop} onChange={(e) => setShop(e.target.value)} required>
+                <option value="">Choose shop</option>
+                {user.shops.map((s) => <option key={s.code} value={s.code}>{s.name}</option>)}
+              </Select>
+            </Field>
+            <Field label="Checked by" hint="Recorded on damaged pieces"><Input value={responsible} onChange={(e) => setResponsible(e.target.value)} placeholder="Staff name (optional)" /></Field>
+          </div>
+        )}
         <div className={open ? '' : 'mt-3'}>
           <Table head={['Product', 'Ordered', 'Received', 'Damaged', 'Pending', 'Unit cost', 'Landed cost', ...(open ? ['Good now', 'Damaged now'] : [])]}>
             {p.items.map((l) => (
@@ -315,6 +368,34 @@ export function PurchaseDetail() {
           </div>
         )}
       </div>
+      {paying && <PayModal purchase={p} onClose={() => setPaying(false)} onDone={() => { setPaying(false); reload(); }} />}
     </div>
+  );
+}
+
+function PayModal({ purchase, onClose, onDone }) {
+  const [form, setForm] = useState({ amount: purchase.remaining, method: 'CASH', date: toInputDate(new Date()), note: '' });
+  const { busy, error, run } = useAction();
+  const toast = useToast();
+  const submit = (e) => {
+    e.preventDefault();
+    run(async () => {
+      await api(`/purchases/${purchase._id}/payments`, { method: 'POST', body: { ...form, amount: Number(form.amount) || 0, date: dateInputToIso(form.date) } });
+      toast('Payment recorded');
+      onDone();
+    });
+  };
+  return (
+    <Modal title={`Pay for ${purchase.purchaseNumber}`} onClose={onClose}>
+      <form onSubmit={submit} className="space-y-4">
+        <p className="text-sm text-stone-600">Remaining: <b>{rupees(purchase.remaining)}</b></p>
+        <Field label="Amount" required><MoneyInput value={form.amount} onChange={(v) => setForm({ ...form, amount: v })} required /></Field>
+        <Field label="Paid by"><Select value={form.method} onChange={(e) => setForm({ ...form, method: e.target.value })}>{PAY_METHODS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</Select></Field>
+        <Field label="Date"><Input type="date" value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} /></Field>
+        <Field label="Note"><Input value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} placeholder="UTR / cheque no. (optional)" /></Field>
+        <ErrorText>{error}</ErrorText>
+        <Button type="submit" disabled={busy} className="w-full">{busy ? 'Saving…' : 'Save payment'}</Button>
+      </form>
+    </Modal>
   );
 }

@@ -5,8 +5,8 @@ import {
   Search, Send, ShoppingBag, Smartphone, Trash2, UserPlus, X,
 } from 'lucide-react';
 import { api, rupees, useApi, newKey, fmtDateTime, toInputDate, METHOD_LABEL } from '../lib.js';
-import { Button, ErrorText, Field, Input, Modal, Thumb, useAction } from '../ui.jsx';
-import { Brand, OfflineBanner, useAuth } from '../App.jsx';
+import { Button, ErrorText, Field, Input, Modal, MoneyInput, Thumb, useAction, useToast } from '../ui.jsx';
+import { Brand, OfflineBanner, ShopSwitch, useAuth, useShop } from '../App.jsx';
 import { ChangePasswordModal } from './Users.jsx';
 
 const PAY = [
@@ -16,14 +16,14 @@ const PAY = [
 ];
 
 // Infinite-scroll product feed: 40 at a time from the server, next page when the grid end comes into view.
-function useProductFeed(search) {
+function useProductFeed(search, shop) {
   const [state, setState] = useState({ items: [], page: 0, total: null, loading: true, error: '' });
   const reqId = useRef(0);
   const load = useCallback(async (page) => {
     const id = ++reqId.current; // ignore late answers from an older search
     setState((s) => ({ ...s, loading: true, error: '' }));
     try {
-      const qs = new URLSearchParams({ page, pageSize: 40, sort: 'recent' });
+      const qs = new URLSearchParams({ page, pageSize: 40, sort: 'recent', shop });
       if (search) qs.set('q', search);
       const r = await api(`/products?${qs}`);
       if (id !== reqId.current) return;
@@ -31,7 +31,7 @@ function useProductFeed(search) {
     } catch (e) {
       if (id === reqId.current) setState((s) => ({ ...s, loading: false, error: e.message }));
     }
-  }, [search]);
+  }, [search, shop]);
   useEffect(() => { load(1); }, [load]);
   const hasMore = state.total == null || state.items.length < state.total;
   const loadMore = () => { if (!state.loading && hasMore) load(state.page + 1); };
@@ -62,7 +62,10 @@ export default function QuickSale() {
   const [q, setQ] = useState('');
   const [debounced, setDebounced] = useState('');
   useEffect(() => { const t = setTimeout(() => setDebounced(q.trim()), 250); return () => clearTimeout(t); }, [q]);
-  const products = useProductFeed(debounced);
+  const { shop, setShop, shops, name: shopName } = useShop('shop.sell');
+  const products = useProductFeed(debounced, shop);
+  // Only this shop's available bucket can be sold; reserved, damaged and in-transit pieces never count here.
+  const avail = (p) => p.stock?.[shop]?.available || 0;
 
   const [cart, setCart] = useState([]); // [{ product, qty, finalPrice }]
   const keyRef = useRef(newKey()); // one idempotency key per cart; a changed cart gets a new key
@@ -82,11 +85,11 @@ export default function QuickSale() {
   const updateCart = (fn) => { keyRef.current = newKey(); setCart(fn); };
   const add = (p) => updateCart((c) => {
     const line = c.find((l) => l.product._id === p._id);
-    if (line) return c.map((l) => (l === line ? { ...l, qty: Math.min(l.qty + 1, p.stockQty) } : l));
+    if (line) return c.map((l) => (l === line ? { ...l, qty: Math.min(l.qty + 1, avail(p)) } : l));
     return [...c, { product: p, qty: 1, finalPrice: p.sellingPrice }];
   });
   const changeQty = (p, delta) => updateCart((c) => c
-    .map((l) => (l.product._id === p._id ? { ...l, qty: Math.min(l.qty + delta, p.stockQty) } : l))
+    .map((l) => (l.product._id === p._id ? { ...l, qty: Math.min(l.qty + delta, avail(p)) } : l))
     .filter((l) => l.qty > 0)); // reaching 0 removes the line
   const count = cart.reduce((s, l) => s + l.qty, 0);
   const total = cart.reduce((s, l) => s + l.qty * l.finalPrice, 0);
@@ -127,6 +130,12 @@ export default function QuickSale() {
             </div>
           </div>
           {view === 'shop' && (
+            <div className="mt-2.5 flex items-center gap-2 overflow-x-auto">
+              <ShopSwitch value={shop} onChange={(v) => !count && setShop(v)} shops={shops} />
+              {count > 0 && <span className="shrink-0 text-xs text-stone-500">Finish this sale to switch shop</span>}
+            </div>
+          )}
+          {view === 'shop' && (
             <div className="relative mt-2.5">
               <Search size={18} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-stone-400" aria-hidden="true" />
               <Input
@@ -146,10 +155,11 @@ export default function QuickSale() {
           {products.total === 0 && !products.loading && <p className="py-10 text-center text-stone-500">{debounced ? `No products match “${debounced}”.` : 'No products yet.'}</p>}
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
             {products.items.map((p) => {
-              const left = p.stockQty - (inCart[p._id] || 0);
+              const stock = avail(p);
+              const left = stock - (inCart[p._id] || 0);
               const qty = inCart[p._id] || 0;
               return (
-                <div key={p._id} className={`relative flex flex-col overflow-hidden rounded-2xl border bg-white shadow-xs transition-colors ${qty ? 'border-brand-600 ring-1 ring-brand-600' : 'border-stone-200/80'} ${p.stockQty ? '' : 'opacity-50'}`}>
+                <div key={p._id} className={`relative flex flex-col overflow-hidden rounded-2xl border bg-white shadow-xs transition-colors ${qty ? 'border-brand-600 ring-1 ring-brand-600' : 'border-stone-200/80'} ${stock ? '' : 'opacity-50'}`}>
                   <Thumb src={p.images?.[0]} alt={p.name} colour={p.colour} className="aspect-[4/3] w-full rounded-none" />
                   <div className="flex flex-1 flex-col p-3">
                     <div className="line-clamp-2 text-[15px] font-medium leading-snug">{p.name}</div>
@@ -157,7 +167,7 @@ export default function QuickSale() {
                     <div className="mt-auto flex flex-wrap items-end justify-between gap-2 pt-2">
                       <div>
                         <div className="text-lg font-semibold tracking-tight">{rupees(p.sellingPrice)}</div>
-                        <div className={`text-xs ${p.stockQty <= p.lowStockThreshold ? 'font-medium text-sindoor' : 'text-stone-500'}`}>{p.stockQty ? `${p.stockQty} left` : 'Out of stock'}</div>
+                        <div className={`text-xs ${stock <= p.lowStockThreshold ? 'font-medium text-sindoor' : 'text-stone-500'}`}>{stock ? `${stock} left` : 'Out of stock'}</div>
                       </div>
                       {qty > 0 ? (
                         <div className="flex w-full items-center justify-between rounded-xl bg-brand-700 text-white shadow-sm" role="group" aria-label={`${p.name} quantity`}>
@@ -204,21 +214,22 @@ export default function QuickSale() {
 
       {view === 'checkout' && (
         <Checkout
-          cart={cart} total={total} paperMode={paperMode} idempotencyKey={keyRef.current}
+          cart={cart} total={total} paperMode={paperMode} idempotencyKey={keyRef.current} shop={shop} shopName={shopName(shop)} avail={avail}
           setLine={(id, patch) => updateCart((c) => c.map((l) => (l.product._id === id ? { ...l, ...patch } : l)).filter((l) => l.qty > 0))}
           onBack={() => setView('shop')} onDone={finish}
         />
       )}
-      {view === 'done' && done && <Done sale={done} onNext={() => { setQ(''); setView('shop'); }} />}
+      {view === 'done' && done && <Done sale={done} shopName={shopName(done.shop)} onNext={() => { setQ(''); setView('shop'); }} />}
       {view === 'recent' && <Recent />}
       {pwOpen && <ChangePasswordModal onClose={() => setPwOpen(false)} />}
     </div>
   );
 }
 
-function Checkout({ cart, total, setLine, onBack, onDone, idempotencyKey, paperMode }) {
+function Checkout({ cart, total, setLine, onBack, onDone, idempotencyKey, paperMode, shop, shopName, avail }) {
   const [method, setMethod] = useState('CASH');
   const [customer, setCustomer] = useState(null);
+  const [paidNow, setPaidNow] = useState({ amount: '', method: 'CASH' }); // amount in paise
   const [paper, setPaper] = useState({ slip: '', date: toInputDate(new Date()) });
   const { busy, error, setError, run } = useAction();
   useEffect(() => setError(''), [method, customer]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -226,9 +237,14 @@ function Checkout({ cart, total, setLine, onBack, onDone, idempotencyKey, paperM
   const complete = () => run(async () => {
     if (method === 'UDHAAR' && !customer) throw new Error('Choose the customer for Udhaar');
     const body = {
-      idempotencyKey, paymentMethod: method, customerId: customer?._id || null,
+      idempotencyKey, shop, paymentMethod: method, customerId: customer?._id || null,
       items: cart.map((l) => ({ productId: l.product._id, qty: l.qty, finalPrice: l.finalPrice })),
     };
+    if (method === 'UDHAAR' && paidNow.amount > 0) {
+      if (paidNow.amount > total) throw new Error('Paid now cannot be more than the bill');
+      body.paidNow = paidNow.amount;
+      body.paidNowMethod = paidNow.method;
+    }
     if (paperMode) {
       if (!paper.slip.trim()) throw new Error('Enter the paper slip number');
       body.paperSlipNo = paper.slip.trim();
@@ -242,7 +258,10 @@ function Checkout({ cart, total, setLine, onBack, onDone, idempotencyKey, paperM
   }
   return (
     <main className="mx-auto w-full max-w-lg flex-1 space-y-4 p-4 pb-10">
-      <button type="button" onClick={onBack} className="inline-flex items-center gap-1.5 text-sm font-medium text-stone-600 hover:text-stone-900"><ArrowLeft size={16} />Add more products</button>
+      <div className="flex items-center justify-between gap-2">
+        <button type="button" onClick={onBack} className="inline-flex items-center gap-1.5 text-sm font-medium text-stone-600 hover:text-stone-900"><ArrowLeft size={16} />Add more products</button>
+        <span className="truncate rounded-full bg-brand-50 px-2.5 py-1 text-xs font-medium text-brand-800">{shopName}</span>
+      </div>
       <ul className="divide-y divide-stone-100 rounded-2xl border border-stone-200/80 bg-white shadow-xs">
         {cart.map((l) => (
           <li key={l.product._id} className="flex items-center gap-3 p-3">
@@ -263,7 +282,7 @@ function Checkout({ cart, total, setLine, onBack, onDone, idempotencyKey, paperM
             <div className="flex items-center gap-1">
               <button type="button" aria-label="One less" onClick={() => setLine(l.product._id, { qty: l.qty - 1 })} className="grid h-10 w-10 place-items-center rounded-lg ring-1 ring-inset ring-stone-300 hover:bg-stone-50"><Minus size={18} /></button>
               <span className="w-8 text-center text-lg font-semibold">{l.qty}</span>
-              <button type="button" aria-label="One more" disabled={l.qty >= l.product.stockQty} onClick={() => setLine(l.product._id, { qty: l.qty + 1 })} className="grid h-10 w-10 place-items-center rounded-lg ring-1 ring-inset ring-stone-300 hover:bg-stone-50 disabled:opacity-30"><Plus size={18} /></button>
+              <button type="button" aria-label="One more" disabled={l.qty >= avail(l.product)} onClick={() => setLine(l.product._id, { qty: l.qty + 1 })} className="grid h-10 w-10 place-items-center rounded-lg ring-1 ring-inset ring-stone-300 hover:bg-stone-50 disabled:opacity-30"><Plus size={18} /></button>
             </div>
           </li>
         ))}
@@ -284,6 +303,19 @@ function Checkout({ cart, total, setLine, onBack, onDone, idempotencyKey, paperM
         ))}
       </div>
       <CustomerPicker value={customer} onChange={setCustomer} required={method === 'UDHAAR'} />
+      {method === 'UDHAAR' && customer && (
+        <div className="space-y-2 rounded-xl bg-white p-3 ring-1 ring-stone-200">
+          <div className="text-sm font-semibold">Paid something now? <span className="font-normal text-stone-500">(optional)</span></div>
+          <div className="flex gap-2">
+            <div className="flex-1"><MoneyInput aria-label="Amount paid now" value={paidNow.amount} onChange={(v) => setPaidNow({ ...paidNow, amount: v })} placeholder="0" /></div>
+            {['CASH', 'UPI'].map((m) => (
+              <button key={m} type="button" aria-pressed={paidNow.method === m} onClick={() => setPaidNow({ ...paidNow, method: m })}
+                className={`rounded-lg px-3 text-sm font-medium ${paidNow.method === m ? 'bg-brand-50 text-brand-800 ring-2 ring-brand-600' : 'ring-1 ring-stone-300'}`}>{METHOD_LABEL[m]}</button>
+            ))}
+          </div>
+          {paidNow.amount > 0 && <div className="text-sm text-stone-600">Udhaar on this bill: <span className="font-semibold">{rupees(Math.max(0, total - paidNow.amount))}</span></div>}
+        </div>
+      )}
 
       {paperMode && (
         <div className="grid grid-cols-2 gap-3 rounded-xl bg-amber-50 p-3 ring-1 ring-amber-200">
@@ -309,14 +341,7 @@ function CustomerPicker({ value, onChange, required }) {
   const [adding, setAdding] = useState(false);
   const showList = required || q.trim().length > 0;
   const { data } = useApi(showList ? `/customers${q ? `?q=${encodeURIComponent(q)}` : ''}` : null);
-  if (value) {
-    return (
-      <div className="flex items-center justify-between rounded-xl bg-white p-3 ring-1 ring-stone-200">
-        <div><div className="font-semibold">{value.name}</div><div className="text-sm text-stone-600">{value.phone}</div></div>
-        <Button variant="ghost" icon={X} onClick={() => onChange(null)}>Change</Button>
-      </div>
-    );
-  }
+  if (value) return <ChosenCustomer customer={value} onClear={() => onChange(null)} />;
   return (
     <div className="space-y-2 rounded-xl bg-white p-3 ring-1 ring-stone-200">
       <div className="flex items-baseline justify-between">
@@ -340,6 +365,66 @@ function CustomerPicker({ value, onChange, required }) {
   );
 }
 
+export function BalanceChip({ balance }) {
+  if (!balance) return <span className="rounded-full bg-stone-100 px-2 py-0.5 text-xs font-medium text-stone-600">No dues</span>;
+  return balance > 0
+    ? <span className="rounded-full bg-red-50 px-2 py-0.5 text-xs font-semibold text-sindoor ring-1 ring-red-200">Udhaar {rupees(balance)}</span>
+    : <span className="rounded-full bg-brand-50 px-2 py-0.5 text-xs font-semibold text-brand-800 ring-1 ring-brand-200">Advance {rupees(-balance)}</span>;
+}
+
+// Picked customer with their current udhaar / advance, and a quick way to take money from them.
+function ChosenCustomer({ customer, onClear }) {
+  const { data, reload } = useApi(`/customers/${customer._id}`);
+  const [paying, setPaying] = useState(false);
+  return (
+    <div className="space-y-2 rounded-xl bg-white p-3 ring-1 ring-stone-200">
+      <div className="flex items-center justify-between gap-2">
+        <div className="min-w-0">
+          <div className="truncate font-semibold">{customer.name}</div>
+          <div className="text-sm text-stone-600">{customer.phone}</div>
+        </div>
+        <Button variant="ghost" icon={X} onClick={onClear}>Change</Button>
+      </div>
+      <div className="flex items-center justify-between gap-2">
+        {data ? <BalanceChip balance={data.balance} /> : <span className="text-xs text-stone-400">Checking balance…</span>}
+        <button type="button" onClick={() => setPaying(true)} className="text-sm font-medium text-brand-700 hover:text-brand-900">Receive payment</button>
+      </div>
+      {paying && <ReceivePayment customer={customer} balance={data?.balance} onClose={() => setPaying(false)} onDone={() => { setPaying(false); reload(); }} />}
+    </div>
+  );
+}
+
+export function ReceivePayment({ customer, balance, onClose, onDone }) {
+  const [form, setForm] = useState({ amount: balance > 0 ? balance : '', method: 'CASH' });
+  const { busy, error, run } = useAction();
+  const toast = useToast();
+  const submit = (e) => {
+    e.preventDefault();
+    run(async () => {
+      if (!(form.amount > 0)) throw new Error('Enter the amount received');
+      await api(`/customers/${customer._id}/payments`, { method: 'POST', body: { amount: form.amount, method: form.method } });
+      toast(`${rupees(form.amount)} received from ${customer.name}`);
+      onDone();
+    });
+  };
+  return (
+    <Modal title={`Payment from ${customer.name}`} onClose={onClose}>
+      <form className="space-y-3" onSubmit={submit}>
+        {balance != null && <div className="text-sm text-stone-600">Now: <BalanceChip balance={balance} /></div>}
+        <Field label="Amount received" hint="More than the udhaar is kept as advance."><MoneyInput autoFocus value={form.amount} onChange={(v) => setForm({ ...form, amount: v })} required /></Field>
+        <div className="grid grid-cols-2 gap-2">
+          {['CASH', 'UPI'].map((m) => (
+            <button key={m} type="button" aria-pressed={form.method === m} onClick={() => setForm({ ...form, method: m })}
+              className={`rounded-xl py-3 font-medium ${form.method === m ? 'bg-brand-50 text-brand-800 ring-2 ring-brand-600' : 'ring-1 ring-stone-300'}`}>{METHOD_LABEL[m]}</button>
+          ))}
+        </div>
+        <ErrorText>{error}</ErrorText>
+        <Button type="submit" disabled={busy} className="w-full py-3 text-base">{busy ? 'Saving…' : 'Save payment'}</Button>
+      </form>
+    </Modal>
+  );
+}
+
 function NewCustomer({ initial, onClose, onCreated }) {
   const [form, setForm] = useState({ name: /\d/.test(initial) ? '' : initial, phone: /\d/.test(initial) ? initial : '' });
   const { busy, error, run } = useAction();
@@ -355,14 +440,15 @@ function NewCustomer({ initial, onClose, onCreated }) {
   );
 }
 
-function whatsappLink(sale) {
+function whatsappLink(sale, shopName) {
   const lines = [
-    '*Arihant Saree & Blouse*',
+    `*${shopName}*`,
     `Bill ${sale.invoiceNumber}, ${new Date(sale.saleDate).toLocaleDateString('en-IN')}`,
     '',
     ...sale.items.map((i) => `${i.name} × ${i.qty} = ${rupees(i.finalPrice * i.qty)}`),
     '',
     `*Total: ${rupees(sale.totalAmount)}* (${METHOD_LABEL[sale.paymentMethod]})`,
+    ...(sale.paidNow ? [`Paid now: ${rupees(sale.paidNow)}, udhaar: ${rupees(sale.totalAmount - sale.paidNow)}`] : []),
     'Thank you! Visit again.',
   ];
   const digits = (sale.customerId?.phone || '').replace(/\D/g, '');
@@ -370,22 +456,24 @@ function whatsappLink(sale) {
   return `https://wa.me/${phone}?text=${encodeURIComponent(lines.join('\n'))}`;
 }
 
-function Done({ sale, onNext }) {
+function Done({ sale, shopName, onNext }) {
   return (
     <main className="mx-auto w-full max-w-lg flex-1 space-y-4 p-4 text-center">
       <div className="pop mx-auto mt-8 grid h-16 w-16 place-items-center rounded-full bg-brand-50 text-brand-700 ring-8 ring-brand-50/60" aria-hidden="true"><CheckCircle2 size={36} strokeWidth={2} /></div>
       <h2 className="text-2xl font-semibold tracking-tight">Sale complete</h2>
       <div className="overflow-hidden rounded-2xl border border-stone-200/80 bg-white text-left shadow-xs">
         <div className="p-5">
+        <div className="text-xs font-medium text-brand-800">{shopName}</div>
         <div className="flex justify-between text-sm text-stone-600"><span>Bill {sale.invoiceNumber}</span><span>Paid by {METHOD_LABEL[sale.paymentMethod]}</span></div>
         {sale.customerId && <div className="text-sm text-stone-600">Customer: {sale.customerId.name}</div>}
         <ul className="my-2 space-y-1">
           {sale.items.map((i) => <li key={i._id} className="flex justify-between"><span>{i.name} × {i.qty}</span><span>{rupees(i.finalPrice * i.qty)}</span></li>)}
         </ul>
         <div className="flex items-baseline justify-between border-t border-stone-200 pt-2"><span className="text-stone-600">Total</span><span className="text-2xl font-semibold tracking-tight">{rupees(sale.totalAmount)}</span></div>
+        {sale.paidNow > 0 && <div className="mt-1 flex justify-between text-sm text-stone-600"><span>Paid now {rupees(sale.paidNow)}</span><span>Udhaar {rupees(sale.totalAmount - sale.paidNow)}</span></div>}
         </div>
       </div>
-      <a href={whatsappLink(sale)} target="_blank" rel="noreferrer" className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#1f8f4e] py-3.5 text-[17px] font-semibold text-white"><Send size={18} />Send bill on WhatsApp</a>
+      <a href={whatsappLink(sale, shopName)} target="_blank" rel="noreferrer" className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#1f8f4e] py-3.5 text-[17px] font-semibold text-white"><Send size={18} />Send bill on WhatsApp</a>
       <button type="button" onClick={onNext} className="flex w-full items-center justify-center gap-2 rounded-2xl bg-white py-3.5 text-[17px] font-semibold text-stone-800 ring-1 ring-stone-300"><Plus size={18} />Start next sale</button>
     </main>
   );
