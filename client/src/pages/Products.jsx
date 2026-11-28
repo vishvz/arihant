@@ -390,7 +390,7 @@ export function ProductForm() {
         </FormSection>
       </Card>
       {/* Actions stay reachable while scrolling a long form. */}
-      <div className="sticky bottom-[calc(3.9rem+env(safe-area-inset-bottom))] z-10 md:bottom-0 -mx-4 mt-4 border-t border-stone-200/80 bg-cream/95 px-4 py-3 backdrop-blur md:-mx-8 md:px-8">
+      <div className="sticky bottom-0 z-10 -mx-4 mt-4 border-t border-stone-200/80 bg-cream/95 px-4 py-3 backdrop-blur md:-mx-8 md:px-8">
         <div className="flex flex-wrap items-center gap-3">
           <Button type="submit" disabled={busy} icon={busy ? Loader2 : undefined}>{busy ? 'Saving…' : id ? 'Save changes' : variants.on ? 'Add variants' : 'Add product'}</Button>
           <Button variant="ghost" to={back}>Cancel</Button>
@@ -419,67 +419,65 @@ export function ProductDetail() {
         <Button variant="outline" icon={ArrowLeftRight} to="/stock?tab=transfers">Transfer</Button>
         <Button to={`/products/${id}/edit`} icon={Pencil}>Edit</Button>
       </PageHeader>
-      <Card className="flex gap-4">
-        <Thumb src={p.images?.[0]} alt={p.name} colour={p.colour} className="h-20 w-20 sm:h-28 sm:w-28" />
-        <dl className="grid flex-1 grid-cols-[auto_1fr] content-start gap-x-5 gap-y-1 text-sm sm:grid-cols-[auto_1fr_auto_1fr]">
-          <dt className="text-stone-500">Selling price</dt><dd className="font-semibold">{rupees(p.sellingPrice)}</dd>
-          <dt className="text-stone-500">Cost (landed)</dt><dd>{rupees(p.purchasePrice)}</dd>
+      <Card className="flex flex-col gap-5 sm:flex-row">
+        <Thumb src={p.images?.[0]} alt={p.name} colour={p.colour} className="h-40 w-full sm:h-32 sm:w-32" />
+        <dl className="grid flex-1 grid-cols-[auto_1fr] gap-x-6 gap-y-1.5 text-sm sm:grid-cols-[auto_1fr_auto_1fr]">
+          <dt className="text-stone-500">Tracking</dt><dd>{p.trackingMode === 'UNIQUE' ? 'Unique design' : 'Quantity'}</dd>
           {p.brand && <><dt className="text-stone-500">Brand</dt><dd>{p.brand}</dd></>}
           {p.fabric && <><dt className="text-stone-500">Fabric</dt><dd>{p.fabric}</dd></>}
           {p.workType && <><dt className="text-stone-500">Work</dt><dd>{p.workType}</dd></>}
           {p.colour && <><dt className="text-stone-500">Colour</dt><dd>{p.colour}</dd></>}
           {p.size && <><dt className="text-stone-500">Size</dt><dd>{p.size} {p.groupName && <span className="text-stone-500">({p.groupName})</span>}</dd></>}
-          <dt className="text-stone-500">Tracking</dt><dd>{p.trackingMode === 'UNIQUE' ? 'Unique design' : 'Quantity'}</dd>
+          <dt className="text-stone-500">Cost (landed)</dt><dd>{rupees(p.purchasePrice)}</dd>
+          <dt className="text-stone-500">Selling price</dt><dd className="font-semibold">{rupees(p.sellingPrice)}</dd>
           <dt className="text-stone-500">Low alert at</dt><dd>{p.lowStockThreshold}</dd>
           {!p.isActive && <><dt className="text-stone-500">Status</dt><dd><Badge>Archived</Badge></dd></>}
         </dl>
       </Card>
 
-      <section aria-labelledby="stock-heading">
-        <h2 id="stock-heading" className="text-base font-semibold text-stone-900">Stock</h2>
-        <p className="mb-3 text-sm text-stone-500">Only <b className="font-semibold text-stone-700">available</b> pieces can be sold. Booked, damaged and on-the-way pieces are kept apart.</p>
-        <div className="grid gap-3 md:grid-cols-2">
+      <div>
+        <h2 className="text-base font-semibold text-stone-900">Stock by shop</h2>
+        <p className="mb-3 text-sm text-stone-500">Only Available can be sold. Reserved, damaged and in-transit pieces are kept apart.</p>
+        <Table head={['Shop', ...BUCKETS.map(([, label]) => label), '']}>
           {shops.map((s) => {
             const b = p.stock?.[s.code] || {};
-            const others = BUCKETS.filter(([k]) => k !== 'available' && b[k]);
             return (
-              <div key={s.code} className="rounded-xl border border-stone-200/80 bg-white p-4 shadow-xs">
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <div className="text-sm font-medium text-stone-600">{s.name}</div>
-                    <div className="mt-1 flex items-baseline gap-2">
-                      <span className={`text-3xl font-semibold tracking-tight ${b.available ? 'text-stone-900' : 'text-stone-400'}`}>{b.available || 0}</span>
-                      <span className="text-sm text-stone-500">available</span>
-                      {isLow(p, s.code) && <Badge tone={b.available ? 'gold' : 'red'}>{b.available ? 'Low' : 'Out'}</Badge>}
-                    </div>
+              <tr key={s.code}>
+                <Td className="whitespace-nowrap font-medium">{s.name}</Td>
+                {BUCKETS.map(([k]) => (
+                  <Td key={k} className="text-base">
+                    <Num n={b[k] || 0} b={k} />
+                    {k === 'available' && isLow(p, s.code) && <span className="ml-2"><Badge tone={b.available ? 'gold' : 'red'}>{b.available ? 'Low' : 'Out'}</Badge></span>}
+                  </Td>
+                ))}
+                <Td>
+                  <div className="flex flex-wrap justify-end gap-1">
+                    <Button variant="ghost" icon={SlidersHorizontal} onClick={() => setAction({ kind: 'count', shop: s.code })}>Count</Button>
+                    <Button variant="ghost" icon={TriangleAlert} disabled={!b.available} onClick={() => setAction({ kind: 'damage', shop: s.code })}>Damaged</Button>
+                    <Button variant="ghost" icon={BookmarkPlus} disabled={!b.available} onClick={() => setAction({ kind: 'reserve', shop: s.code })}>Book</Button>
                   </div>
-                </div>
-                <div className="mt-2 flex min-h-5 flex-wrap gap-x-3 gap-y-1 text-sm">
-                  {others.length
-                    ? others.map(([k, label]) => <span key={k} className={BUCKET_TONE[k]}><b className="font-semibold">{b[k]}</b> {label.toLowerCase()}</span>)
-                    : <span className="text-stone-400">Nothing booked, damaged or on the way</span>}
-                </div>
-                <div className="mt-3 grid grid-cols-3 gap-2 border-t border-stone-100 pt-3">
-                  <Button variant="outline" icon={SlidersHorizontal} className="justify-center px-2" onClick={() => setAction({ kind: 'count', shop: s.code })}>Count</Button>
-                  <Button variant="outline" icon={TriangleAlert} className="justify-center px-2" disabled={!b.available} onClick={() => setAction({ kind: 'damage', shop: s.code })}>Damaged</Button>
-                  <Button variant="outline" icon={BookmarkPlus} className="justify-center px-2" disabled={!b.available} onClick={() => setAction({ kind: 'reserve', shop: s.code })}>Book</Button>
-                </div>
-              </div>
+                </Td>
+              </tr>
             );
           })}
-        </div>
-      </section>
+          <tr className="bg-stone-50/70">
+            <Td className="font-medium">Total</Td>
+            {BUCKETS.map(([k]) => <Td key={k} className="font-semibold">{bucket(p, k, '')}</Td>)}
+            <Td />
+          </tr>
+        </Table>
+      </div>
 
       <div>
         <h2 className="text-base font-semibold text-stone-900">Stock history</h2>
         <p className="mb-3 text-sm text-stone-500">Every change to this product&rsquo;s stock, in each shop. All rows together add up to the numbers above.</p>
         {moves.error ? <ErrorState message={moves.error} onRetry={moves.reload} /> : moves.loading && !moves.rows ? <TableSkeleton rows={3} cols={6} /> : (
-          <Table head={['Type', { label: 'When', key: 'createdAt', firstDir: 'desc' }, 'Shop', 'Change', 'Reason', 'By']} {...moves.sortProps} footer={<Pagination {...moves.pageProps} />}>
+          <Table head={[{ label: 'When', key: 'createdAt', firstDir: 'desc' }, 'Shop', 'Type', 'Change', 'Reason', 'By']} {...moves.sortProps} footer={<Pagination {...moves.pageProps} />}>
             {moves.rows?.map((m) => (
               <tr key={m._id}>
-                <Td className="whitespace-nowrap font-medium">{MOVE_LABEL[m.type] || m.type}</Td>
                 <Td className="whitespace-nowrap text-xs text-stone-500">{fmtDateTime(m.createdAt)}</Td>
                 <Td className="whitespace-nowrap text-xs">{shopName(m.shop)}</Td>
+                <Td className="whitespace-nowrap">{MOVE_LABEL[m.type] || m.type}</Td>
                 <Td className={`whitespace-nowrap text-xs font-medium ${(m.change?.available || 0) < 0 ? 'text-sindoor' : 'text-brand-700'}`}>{moveSummary(m.change)}</Td>
                 <Td className="min-w-40 text-xs text-stone-600">{m.reason}</Td>
                 <Td className="text-xs">{m.createdBy?.name}</Td>

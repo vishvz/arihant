@@ -5,7 +5,7 @@ import {
   Search, Send, ShoppingBag, Smartphone, Trash2, UserPlus, X,
 } from 'lucide-react';
 import { api, rupees, useApi, newKey, fmtDateTime, toInputDate, METHOD_LABEL } from '../lib.js';
-import { Button, ErrorText, Field, Input, Modal, MoneyInput, Thumb, useAction, useToast } from '../ui.jsx';
+import { Button, ErrorText, Field, Input, Modal, MoneyInput, Select, Thumb, useAction, useToast } from '../ui.jsx';
 import { Brand, OfflineBanner, useAuth, useShop } from '../App.jsx';
 import { ChangePasswordModal } from './Users.jsx';
 
@@ -138,13 +138,14 @@ export default function QuickSale() {
             </div>
           </div>
           {view === 'shop' && shop && (
-            <label className="mt-2.5 flex items-center gap-2 text-sm text-stone-600">
-              Selling in
-              <select value={shop} onChange={(e) => switchShop(e.target.value)} aria-label="Shop you are selling in"
-                className="h-9 flex-1 rounded-lg border border-brand-200 bg-brand-50 px-2 font-semibold text-brand-900 sm:flex-none">
-                {shops.map((x) => <option key={x.code} value={x.code}>{x.name}</option>)}
-              </select>
-            </label>
+            <div className="mt-2.5 flex items-center gap-2 text-sm text-stone-600">
+              <span className="shrink-0">Selling in</span>
+              <div className="min-w-0 flex-1 sm:max-w-xs">
+                <Select value={shop} onChange={(e) => switchShop(e.target.value)} aria-label="Shop you are selling in" className="font-semibold text-brand-900">
+                  {shops.map((x) => <option key={x.code} value={x.code}>{x.name}</option>)}
+                </Select>
+              </div>
+            </div>
           )}
           {view === 'shop' && shop && (
             <div className="relative mt-2.5">

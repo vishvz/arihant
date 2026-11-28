@@ -76,7 +76,7 @@ export default function Sales() {
         <Table
           head={[{ label: 'When', key: 'saleDate', firstDir: 'desc' }, { label: 'Invoice', key: 'invoiceNumber', firstDir: 'desc' }, 'Items', 'Customer',
             { label: 'Payment', key: 'paymentMethod' }, { label: 'Total', key: 'totalAmount', firstDir: 'desc' }, 'By', '']}
-          titleCol={1} {...list.sortProps} footer={<Pagination {...list.pageProps} />}
+          {...list.sortProps} footer={<Pagination {...list.pageProps} />}
         >
           {rows?.map((s) => {
             const returned = s.items.reduce((a, i) => a + i.returnedQty * i.finalPrice, 0);

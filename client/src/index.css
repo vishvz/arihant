@@ -100,7 +100,7 @@
 
 /* The one orchestrated motion: the sale-complete check. */
 @keyframes pop { from { transform: scale(0.6); opacity: 0; } to { transform: none; opacity: 1; } }
-.pop { animation: pop 360ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+.pop { animation: pop 380ms cubic-bezier(0.2, 0.9, 0.3, 1.25) both; }
 @media (prefers-reduced-motion: reduce) { .pop { animation: none; } }
 
 /* Toast entrance answers a user action; reduced-motion users get none. */
@@ -112,25 +112,3 @@
 @keyframes drawer-in { from { transform: translateX(-100%); } to { transform: none; } }
 .drawer-in { animation: drawer-in 200ms ease-out both; }
 @media (prefers-reduced-motion: reduce) { .drawer-in { animation: none; } }
-
-/* Phone layout for <Table>: rows become cards (see ui.jsx Table). */
-@media (max-width: 767px) {
-  .stack-table thead { display: none; }
-  .stack-table, .stack-table tbody { display: block; width: 100%; }
-  .stack-table tr { display: flex; flex-direction: column; padding: 0.75rem 1rem; }
-  .stack-table td {
-    display: flex; flex-wrap: wrap; align-items: baseline; justify-content: flex-end; column-gap: 0.5rem;
-    padding: 0.2rem 0; text-align: right; white-space: normal; min-width: 0; max-width: none;
-  }
-  .stack-table td[data-label]::before {
-    content: attr(data-label); margin-right: auto; padding-right: 0.75rem; text-align: left;
-    font-size: 0.8125rem; font-weight: 400; color: var(--color-stone-500);
-  }
-  /* Block children (a second line like "SKU / name") drop under the value, still right-aligned. */
-  .stack-table td[data-label] > div, .stack-table td[data-label] > p { flex-basis: 100%; text-align: right; }
-  /* The title cell leads the card, full width, no label. */
-  .stack-table td[data-title] { order: -1; display: block; text-align: left; padding-bottom: 0.35rem; font-size: 0.9375rem; font-weight: 500; }
-  .stack-table td[data-title] > div { text-align: left; }
-  .stack-table td:empty, .stack-table td[data-label=""] { display: none; }
-  .stack-table td[colspan] { display: block; text-align: left; }
-}
