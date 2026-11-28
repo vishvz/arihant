@@ -2,7 +2,7 @@ import { Fragment, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { rupees, useApi, useListQuery, toInputDate, addDays, startOfDay, fmtDate, METHOD_LABEL, EXPENSE_LABEL, BUCKETS } from '../lib.js';
 import { Card, ErrorState, ExportButton, Field, Input, Loading, Pagination, Empty, PageHeader, Select, Stat, StatStrip, Table, TableSkeleton, Td, Toolbar } from '../ui.jsx';
-import { ShopSwitch, useShop } from '../App.jsx';
+import { useShop } from '../App.jsx';
 
 const PRESETS = {
   Today: () => [new Date(), new Date()],
@@ -12,7 +12,7 @@ const PRESETS = {
 
 
 export default function Reports() {
-  const { shop, setShop, shops, name } = useShop('shop.filter', true);
+  const { shop, name } = useShop();
   const [range, setRange] = useState({ from: toInputDate(addDays(new Date(), -6)), to: toInputDate(new Date()) });
   const [slowDays, setSlowDays] = useState('60');
   const qs = new URLSearchParams({
@@ -33,7 +33,6 @@ export default function Reports() {
   return (
     <div className="space-y-6">
       <PageHeader title="Reports" subtitle="Sales, money and stock for the period you pick. Stock and balances are as of now." />
-      <ShopSwitch value={shop} onChange={setShop} shops={shops} allowAll className="max-w-full overflow-x-auto" />
       <Toolbar className="mb-0">
         <div className="flex w-full flex-wrap gap-1 sm:w-auto" role="group" aria-label="Date range">
           {Object.keys(PRESETS).map((k) => (
@@ -76,7 +75,7 @@ export default function Reports() {
               <h2 className="mb-2 text-base font-semibold text-stone-900">Money movement <span className="text-xs font-normal text-stone-500">(both shops)</span></h2>
               <dl className="grid grid-cols-2 gap-y-1 text-sm">
                 {Object.entries(s.collected).filter(([, v]) => v).map(([k, v]) => <Fragment key={k}><dt>Udhaar collected ({METHOD_LABEL[k]})</dt><dd className="text-right font-semibold">{rupees(v)}</dd></Fragment>)}
-                <dt>Cash in hand from sales + collections</dt><dd className="text-right font-semibold">{rupees(s.byMethod.CASH + s.collected.CASH)}</dd>
+                {!shop && <><dt>Cash received (cash sales + udhaar collected in cash)</dt><dd className="text-right font-semibold">{rupees(s.byMethod.CASH + s.collected.CASH)}</dd></>}
                 <dt>Paid to suppliers</dt><dd className="text-right font-semibold">{rupees(s.supplierPaid)}</dd>
               </dl>
             </Card>
@@ -160,6 +159,7 @@ export default function Reports() {
         {parties.data && (
           <div className="grid gap-4 md:grid-cols-2">
             <Table head={['Customer', 'Udhaar (owes us)', 'Advance (we hold)']}>
+              {parties.data.customers.length === 0 && <tr><Td className="text-stone-500">No customer owes money or holds advance.</Td><Td /><Td /></tr>}
               {parties.data.customers.map((c) => (
                 <tr key={c._id}>
                   <Td><Link className="underline" to={`/customers/${c._id}`}>{c.name}</Link></Td>
@@ -169,6 +169,7 @@ export default function Reports() {
               ))}
             </Table>
             <Table head={['Supplier', 'We owe']}>
+              {parties.data.suppliers.length === 0 && <tr><Td className="text-stone-500">Nothing owed to suppliers.</Td><Td /></tr>}
               {parties.data.suppliers.map((c) => <tr key={c._id}><Td><Link className="underline" to={`/suppliers/${c._id}`}>{c.name}</Link></Td><Td className="font-semibold">{rupees(c.balance)}</Td></tr>)}
             </Table>
           </div>

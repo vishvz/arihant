@@ -2,10 +2,11 @@ import { useState } from 'react';
 import { KeyRound, Pencil, UserPlus } from 'lucide-react';
 import { api, useApi } from '../lib.js';
 import { Badge, Button, ErrorState, ErrorText, Field, Input, Modal, PageHeader, Select, Table, TableSkeleton, Td, useAction, useConfirm, useToast } from '../ui.jsx';
-import { useAuth } from '../App.jsx';
+import { useAuth, useShop } from '../App.jsx';
 
 export default function Users() {
   const { user: me } = useAuth();
+  const { name: shopName } = useShop();
   const { data, error, loading, reload } = useApi('/users');
   const [editing, setEditing] = useState(null);
   const [changingOwn, setChangingOwn] = useState(false);
@@ -29,12 +30,13 @@ export default function Users() {
         <Button icon={UserPlus} onClick={() => setEditing({})}>Add user</Button>
       </PageHeader>
       {error ? <ErrorState message={error} onRetry={reload} /> : loading && !data ? <TableSkeleton rows={2} cols={4} /> : (
-        <Table head={['Name', 'Mobile / username', 'Role', 'Status', '']}>
+        <Table head={['Name', 'Mobile / username', 'Role', 'Works at', 'Status', '']}>
           {data?.map((u) => (
             <tr key={u._id}>
               <Td className="whitespace-nowrap font-medium">{u.name}{u._id === me._id && <span className="ml-2 text-xs font-normal text-stone-500">(you)</span>}</Td>
               <Td className="whitespace-nowrap text-stone-600">{u.username}</Td>
               <Td className="whitespace-nowrap"><Badge tone={u.role === 'ADMIN' ? 'gold' : 'green'}>{u.role === 'ADMIN' ? 'Admin, full access' : 'Sales, Quick Sale only'}</Badge></Td>
+              <Td className="whitespace-nowrap text-xs text-stone-600">{u.defaultShop ? shopName(u.defaultShop) : '—'}</Td>
               <Td>{u.isActive ? <Badge tone="green">Active</Badge> : <Badge tone="red">Disabled</Badge>}</Td>
               <Td className="whitespace-nowrap text-right">
                 <div className="inline-flex gap-1">
@@ -53,13 +55,14 @@ export default function Users() {
 }
 
 function UserModal({ user, onClose, onDone }) {
-  const [form, setForm] = useState({ name: user.name || '', username: user.username || '', role: user.role || 'SALES', password: '' });
+  const { shops } = useShop();
+  const [form, setForm] = useState({ name: user.name || '', username: user.username || '', role: user.role || 'SALES', defaultShop: user.defaultShop || '', password: '' });
   const { busy, error, run } = useAction();
   const toast = useToast();
   const submit = (e) => {
     e.preventDefault();
     run(async () => {
-      const body = { name: form.name, username: form.username, role: form.role };
+      const body = { name: form.name, username: form.username, role: form.role, defaultShop: form.defaultShop || null };
       if (form.password) body.password = form.password;
       if (user._id) await api(`/users/${user._id}`, { method: 'PATCH', body });
       else await api('/users', { method: 'POST', body: { ...body, password: form.password } });
@@ -77,6 +80,12 @@ function UserModal({ user, onClose, onDone }) {
           <Select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}>
             <option value="SALES">Sales operator (Quick Sale only)</option>
             <option value="ADMIN">Admin (full access)</option>
+          </Select>
+        </Field>
+        <Field label="Works at" hint="The shop the app opens on for this login. They can still switch.">
+          <Select value={form.defaultShop} onChange={(e) => setForm({ ...form, defaultShop: e.target.value })}>
+            <option value="">{form.role === 'ADMIN' ? 'Both shops' : 'Not set (first shop)'}</option>
+            {shops.map((s) => <option key={s.code} value={s.code}>{s.name}</option>)}
           </Select>
         </Field>
         <Field label={user._id ? 'New password' : 'Password'} required={!user._id} hint={user._id ? 'Leave blank to keep the current password. At least 6 characters.' : 'At least 6 characters. Share it with them in person.'}>

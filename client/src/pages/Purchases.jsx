@@ -6,7 +6,7 @@ import {
   Button, Card, Empty, ErrorState, ErrorText, Field, FileButton, FormSection, Input, Loading, MoneyInput, PageHeader, Pagination, Select,
   Modal, STATUS_LABEL, StatusBadge, Table, TableSkeleton, Td, Textarea, Toolbar, useAction, useConfirm, useToast,
 } from '../ui.jsx';
-import { useAuth } from '../App.jsx';
+import { useAuth, useShop } from '../App.jsx';
 
 // Supplier payments: "Online" covers UPI; bank transfer kept separate for the ledger.
 const PAY_METHODS = [['CASH', 'Cash'], ['UPI', 'Online / UPI'], ['BANK', 'Bank transfer']];
@@ -39,7 +39,7 @@ export function PurchaseList() {
           {...list.sortProps} footer={<Pagination {...list.pageProps} />}
         >
           {rows?.map((p) => {
-            const got = p.items.reduce((s, i) => s + i.receivedQty, 0);
+            const got = p.items.reduce((s, i) => s + i.receivedQty + i.damagedQty, 0); // settled pieces, good + damaged
             const of = p.items.reduce((s, i) => s + i.orderedQty, 0);
             return (
               <tr key={p._id} className="transition-colors hover:bg-stone-50/70">
@@ -62,16 +62,18 @@ export function PurchaseList() {
 }
 
 // Search-and-pick a product. With `shop`, shows that shop's available pieces.
-export function ProductPicker({ onPick, shop = '', placeholder = 'Search a product by name or SKU to add it…' }) {
+export function ProductPicker({ onPick, shop = '', inStockOnly = false, placeholder = 'Search a product by name or SKU to add it…' }) {
   const [q, setQ] = useState('');
-  const { data } = useApi(q.trim().length >= 1 ? `/products?q=${encodeURIComponent(q.trim())}&limit=8` : null);
+  const extra = inStockOnly ? `&inStock=1${shop ? `&shop=${shop}` : ''}` : '';
+  const { data } = useApi(q.trim().length >= 1 ? `/products?q=${encodeURIComponent(q.trim())}&limit=8${extra}` : null);
   return (
     <div className="relative">
       <Search size={16} className="pointer-events-none absolute left-3 top-[20px] -translate-y-1/2 text-stone-400" aria-hidden="true" />
       <Input type="search" className="pl-9" aria-label="Add product line" placeholder={placeholder} value={q} onChange={(e) => setQ(e.target.value)} />
       {q && data && (
         <ul className="absolute z-20 mt-1 max-h-64 w-full overflow-y-auto rounded-xl border border-stone-200 bg-white p-1 shadow-xl shadow-stone-900/10">
-          {data.length === 0 && <li className="px-3 py-2 text-sm text-stone-500">No match. <Link to="/products/new" target="_blank" className="font-medium text-brand-700 underline">Create the product</Link> in a new tab, then search again.</li>}
+          {data.length === 0 && inStockOnly && <li className="px-3 py-2 text-sm text-stone-500">Nothing matching is available in this shop.</li>}
+          {data.length === 0 && !inStockOnly && <li className="px-3 py-2 text-sm text-stone-500">No match. <Link to="/products/new" target="_blank" className="font-medium text-brand-700 underline">Create the product</Link> in a new tab, then search again.</li>}
           {data.map((p) => (
             <li key={p._id}>
               <button type="button" className="flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-sm hover:bg-brand-50" onClick={() => { onPick(p); setQ(''); }}>
@@ -231,7 +233,8 @@ export function PurchaseDetail() {
   const { data: p, error, loading, reload } = useApi(`/purchases/${id}`);
   const { user } = useAuth();
   const [counts, setCounts] = useState({});
-  const [shop, setShop] = useState('');
+  const current = useShop();
+  const [shop, setShop] = useState(current.shop); // header shop by default; '' when viewing both
   const [responsible, setResponsible] = useState('');
   const [paying, setPaying] = useState(false);
   const action = useAction();
@@ -247,8 +250,9 @@ export function PurchaseDetail() {
   const entered = p.items.reduce((s, l) => s + (Number(counts[l._id]?.good) || 0) + (Number(counts[l._id]?.damaged) || 0), 0);
 
   const receive = (closeShort = false) => action.run(async () => {
-    if (!closeShort && !shop) throw new Error('Choose the shop receiving this parcel');
-    const items = p.items.map((l) => ({ itemId: l._id, receivedQty: Number(counts[l._id]?.good) || 0, damagedQty: Number(counts[l._id]?.damaged) || 0 }));
+    // Pieces typed in always need a shop, also when closing short; closing with nothing typed moves no stock.
+    if (entered > 0 && !shop) throw new Error('Choose the shop receiving this parcel');
+    const items = entered > 0 ? p.items.map((l) => ({ itemId: l._id, receivedQty: Number(counts[l._id]?.good) || 0, damagedQty: Number(counts[l._id]?.damaged) || 0 })) : [];
     await api(`/purchases/${id}/receive`, { method: 'POST', body: { items, closeShort, shop: shop || user.shops[0].code, responsible } });
     setCounts({});
     toast(closeShort ? 'Purchase closed' : `${entered} pieces received`);
@@ -265,7 +269,7 @@ export function PurchaseDetail() {
   const changeStatus = async (status) => {
     if (status === 'CANCELLED') {
       const ok = await confirm({
-        title: `Cancel ${p.purchaseNumber}?`, body: 'It will no longer count towards the supplier balance. This cannot be undone.',
+        title: `Cancel ${p.purchaseNumber}?`, body: `It will no longer count towards the supplier balance.${p.paid ? ` ${rupees(p.paid)} already paid stays with the supplier as advance.` : ''} This cannot be undone.`,
         confirmLabel: 'Cancel purchase', cancelLabel: 'Keep purchase', danger: true,
       });
       if (!ok) return;

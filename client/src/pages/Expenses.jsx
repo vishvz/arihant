@@ -5,12 +5,12 @@ import {
   Button, Card, Empty, ErrorState, ErrorText, ExportButton, Field, Input, Modal, MoneyInput, PageHeader, Pagination, Select, Stat, StatStrip,
   Table, TableSkeleton, Td, Toolbar, useAction, useToast,
 } from '../ui.jsx';
-import { ShopSwitch, useShop } from '../App.jsx';
+import { useShop } from '../App.jsx';
 
 const monthStart = () => { const d = new Date(); return toInputDate(new Date(d.getFullYear(), d.getMonth(), 1)); };
 
 export default function Expenses() {
-  const { shop, setShop, shops, name } = useShop('shop.filter', true);
+  const { shop, shops, name } = useShop();
   const [range, setRange] = useState({ from: monthStart(), to: toInputDate(new Date()) });
   const [category, setCategory] = useState('');
   const [editing, setEditing] = useState(null); // {} = new
@@ -30,7 +30,6 @@ export default function Expenses() {
         <ExportButton href={`/api/v1/expenses?${qs}`}>Export Excel</ExportButton>
         <Button icon={Plus} onClick={() => setEditing({})}>Add expense</Button>
       </PageHeader>
-      <ShopSwitch value={shop} onChange={setShop} shops={shops} allowAll className="mb-3 max-w-full overflow-x-auto" />
       <Toolbar>
         <Field label="From"><Input type="date" value={range.from} onChange={(e) => setRange({ ...range, from: e.target.value })} /></Field>
         <Field label="To"><Input type="date" value={range.to} onChange={(e) => setRange({ ...range, to: e.target.value })} /></Field>

@@ -83,6 +83,17 @@ export async function nextNumber(name, prefix, session) {
 
 export const shopCode = z.enum(SHOP_CODES);
 export const shopName = (code) => SHOPS.find((s) => s.code === code)?.name || code;
+
+// Aggregation expressions over the cached stock buckets. shop = null means both shops added up.
+export const bucketExpr = (b, shop) => (shop
+  ? { $ifNull: [`$stock.${shop}.${b}`, 0] }
+  : { $add: SHOP_CODES.map((c) => ({ $ifNull: [`$stock.${c}.${b}`, 0] })) });
+// Low = at or below the alert level, but only where the product is actually stocked
+// (has ever had a piece in any bucket there). Sarees never kept at the Choli shop are not "out".
+export const lowExpr = (shop) => ({ $and: [
+  { $lte: [bucketExpr('available', shop), '$lowStockThreshold'] },
+  { $gt: [{ $add: BUCKETS.map((b) => bucketExpr(b, shop)) }, 0] },
+] });
 const BUCKET_LABEL = { available: 'available', reserved: 'reserved', damaged: 'damaged', inTransit: 'in transit', sold: 'sold' };
 
 /**

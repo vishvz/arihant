@@ -116,7 +116,7 @@ export const METHOD_LABEL = { CASH: 'Cash', UPI: 'UPI', UDHAAR: 'Udhaar', BANK: 
 export const MOVE_LABEL = {
   OPENING: 'Opening stock', PURCHASE_RECEIVE: 'Purchase received', SALE: 'Sale', SALE_CANCEL: 'Sale cancelled',
   RETURN_RESTOCK: 'Return (restocked)', RETURN_DAMAGED: 'Return (damaged)', DAMAGE: 'Marked damaged', ADJUSTMENT: 'Count adjustment',
-  TRANSFER_OUT: 'Transfer sent', TRANSFER_IN: 'Transfer received', TRANSFER_CANCEL: 'Transfer cancelled',
+  TRANSFER_OUT: 'Transfer sent', TRANSFER_INCOMING: 'Transfer on the way', TRANSFER_IN: 'Transfer received', TRANSFER_CANCEL: 'Transfer cancelled',
   RESERVE: 'Booked for customer', RELEASE: 'Booking released',
   DAMAGE_REPAIRED: 'Damage repaired', DAMAGE_RETURNED: 'Damaged, returned to supplier', DAMAGE_WRITTEN_OFF: 'Damage written off',
 };
@@ -133,6 +133,9 @@ export const BUCKETS = [
 export const bucket = (product, b, shop) => (shop
   ? product.stock?.[shop]?.[b] || 0
   : Object.values(product.stock || {}).reduce((s, x) => s + (x?.[b] || 0), 0));
+
+// Low only where the product is stocked (any piece in any bucket there): a saree never kept at Choli is not "out" at Choli.
+export const isLow = (p, shop) => bucket(p, 'available', shop) <= p.lowStockThreshold && BUCKETS.some(([k]) => bucket(p, k, shop));
 
 // Movement change { available: -1, sold: 1 } -> "−1 available, +1 sold".
 export const moveSummary = (change = {}) => BUCKETS

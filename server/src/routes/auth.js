@@ -3,10 +3,10 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
-import { User, SHOPS } from '../models.js';
+import { User, SHOPS, SHOP_CODES } from '../models.js';
 import { fail, parse, oid, requireAuth, requireAdmin } from '../lib.js';
 
-const publicUser = (u) => ({ _id: u._id, name: u.name, username: u.username, role: u.role, isActive: u.isActive, shops: SHOPS });
+const publicUser = (u) => ({ _id: u._id, name: u.name, username: u.username, role: u.role, defaultShop: u.defaultShop || null, isActive: u.isActive, shops: SHOPS });
 const password = z.string().min(6, 'at least 6 characters').max(100);
 
 export const auth = Router();
@@ -57,6 +57,7 @@ users.post('/', async (req, res) => {
     username: z.string().trim().min(3),
     password,
     role: z.enum(['ADMIN', 'SALES']),
+    defaultShop: z.enum(SHOP_CODES).nullish(),
   }), req.body);
   const user = await User.create({ ...body, passwordHash: await bcrypt.hash(body.password, 10) });
   res.status(201).json(publicUser(user));
@@ -68,6 +69,7 @@ users.patch('/:id', async (req, res) => {
     name: z.string().trim().min(1).optional(),
     username: z.string().trim().min(3).optional(),
     role: z.enum(['ADMIN', 'SALES']).optional(),
+    defaultShop: z.enum(SHOP_CODES).nullish(),
     isActive: z.boolean().optional(),
     password: password.optional(),
   }), req.body);

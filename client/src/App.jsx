@@ -36,6 +36,7 @@ export default function App() {
   if (!user) return <Login onLogin={setUser} />;
   return (
     <AuthContext.Provider value={{ user, logout }}>
+      <ShopProvider>
       <FeedbackProvider>
       {user.role === 'SALES' ? (
         <Routes><Route path="*" element={<QuickSale />} /></Routes>
@@ -66,37 +67,58 @@ export default function App() {
         </Routes>
       )}
       </FeedbackProvider>
+      </ShopProvider>
     </AuthContext.Provider>
   );
 }
 
+const ShopContext = createContext(null);
+
 /**
- * Current shop, remembered per phone under `key`. allowAll adds '' (= All shops) for admin filters;
- * Quick Sale always has one real shop.
+ * One current shop for the whole app, picked in the header and remembered on this phone.
+ * '' = Both shops (admin only, for looking at combined numbers). Selling and receiving need one real shop.
  */
-export function useShop(key = 'shop.sell', allowAll = false) {
+function ShopProvider({ children }) {
   const { user } = useAuth();
   const shops = user.shops;
-  const [shop, setShopState] = useState(() => stored.get(key));
-  const valid = (allowAll && shop === '') || shops.some((s) => s.code === shop) ? shop : (allowAll ? '' : shops[0].code);
-  const setShop = (v) => { stored.set(key, v); setShopState(v); };
-  const name = (code) => shops.find((s) => s.code === code)?.name || (code === 'COMMON' ? 'Both shops' : code);
-  return { shop: valid, setShop, shops, name };
+  const admin = user.role === 'ADMIN';
+  const [picked, setPicked] = useState(() => stored.get('shop') ?? user.defaultShop ?? (admin ? '' : shops[0].code));
+  const valid = (admin && picked === '') || shops.some((s) => s.code === picked);
+  const shop = valid ? picked : (user.defaultShop || shops[0].code);
+  const setShop = (v) => { stored.set('shop', v); setPicked(v); };
+  const find = (code) => shops.find((s) => s.code === code);
+  const name = (code) => find(code)?.name || (code === 'COMMON' ? 'Both shops' : code || 'Both shops');
+  const short = (code) => find(code)?.short || (code === 'COMMON' ? 'Common' : 'Both');
+  return <ShopContext.Provider value={{ shop, setShop, shops, name, short, canPickBoth: admin }}>{children}</ShopContext.Provider>;
+}
+export const useShop = () => useContext(ShopContext);
+
+// Compact picker for the phone header (no label row).
+function MobileShopPicker() {
+  const { shop, setShop, shops, canPickBoth } = useShop();
+  return (
+    <select value={shop} onChange={(e) => setShop(e.target.value)} aria-label="Current shop"
+      className="h-9 w-full cursor-pointer truncate rounded-lg border border-brand-200 bg-brand-50 px-2 text-sm font-semibold text-brand-900">
+      {shops.map((s) => <option key={s.code} value={s.code}>{s.short}</option>)}
+      {canPickBoth && <option value="">Both shops</option>}
+    </select>
+  );
 }
 
-export function ShopSwitch({ value, onChange, shops, allowAll, className = '' }) {
-  const options = [...(allowAll ? [{ code: '', name: 'All shops' }] : []), ...shops];
+// Header shop picker: every page follows it.
+export function ShopPicker({ className = '', dark }) {
+  const { shop, setShop, shops, canPickBoth } = useShop();
   return (
-    <div role="radiogroup" aria-label="Shop" className={`inline-flex rounded-xl bg-stone-100 p-1 ${className}`}>
-      {options.map((s) => (
-        <button
-          key={s.code} type="button" role="radio" aria-checked={value === s.code} onClick={() => onChange(s.code)}
-          className={`rounded-lg px-3 py-1.5 text-sm font-medium transition-colors ${value === s.code ? 'bg-white text-brand-800 shadow-sm' : 'text-stone-600 hover:text-stone-900'}`}
-        >
-          {s.name}
-        </button>
-      ))}
-    </div>
+    <label className={`block ${className}`}>
+      <span className={`mb-1 block text-[11px] font-medium uppercase tracking-wide ${dark ? 'text-white/60' : 'text-stone-400'}`}>Shop</span>
+      <select
+        value={shop} onChange={(e) => setShop(e.target.value)} aria-label="Current shop"
+        className="h-10 w-full cursor-pointer rounded-lg border border-brand-200 bg-brand-50 px-2.5 text-sm font-semibold text-brand-900 focus:border-brand-600 focus:outline-none focus:ring-3 focus:ring-brand-100"
+      >
+        {shops.map((s) => <option key={s.code} value={s.code}>{s.name}</option>)}
+        {canPickBoth && <option value="">Both shops (view only)</option>}
+      </select>
+    </label>
   );
 }
 
@@ -209,6 +231,7 @@ function AdminLayout() {
   const sidebar = (
     <>
       <div className="px-2"><Brand small /></div>
+      <ShopPicker className="px-2" />
       <div className="min-h-0 flex-1 overflow-y-auto"><NavLinks /></div>
       {account}
     </>
@@ -220,6 +243,7 @@ function AdminLayout() {
       </aside>
       <header className="sticky top-0 z-30 flex items-center justify-between border-b border-stone-200/80 bg-white/90 px-4 py-2.5 backdrop-blur md:hidden">
         <Brand small />
+        <div className="ml-auto mr-1 w-40"><MobileShopPicker /></div>
         <button type="button" onClick={() => setOpen(true)} className="rounded-lg p-2 text-stone-700 hover:bg-stone-100" aria-expanded={open} aria-controls="mobile-nav" aria-label="Open menu">
           <Menu size={22} />
         </button>

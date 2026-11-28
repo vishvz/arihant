@@ -4,41 +4,39 @@ import {
 } from 'lucide-react';
 import { rupees, useApi, startOfDay, fmtDateTime, MOVE_LABEL, BUCKETS, moveSummary } from '../lib.js';
 import { Button, Card, Empty, ErrorState, Loading, PageHeader, Stat, StatStrip, Thumb } from '../ui.jsx';
-import { ShopSwitch, useAuth, useShop } from '../App.jsx';
+import { useAuth, useShop } from '../App.jsx';
 
 const bills = (n) => `${n} bill${n === 1 ? '' : 's'}`;
 
 export default function Dashboard() {
   const { user } = useAuth();
-  const { shop, setShop, shops, name } = useShop('shop.filter', true);
+  const { shop, name } = useShop();
   const now = new Date();
   const today = startOfDay().toISOString();
   const month = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
   const qs = new URLSearchParams({ today, month, ...(shop && { shop }) });
   const { data, error, loading, reload } = useApi(`/reports/dashboard?${qs}`);
   const header = (
-    <PageHeader title={`Namaste, ${user.name}`} subtitle={new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' })}>
+    <PageHeader title={`Namaste, ${user.name}`} subtitle={`${shop ? name(shop) : 'Both shops'} · ${new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' })}`}>
       <Button to="/purchases/new" variant="outline" icon={PackagePlus}>Add purchase</Button>
       <Button to="/products/new" variant="outline" icon={Plus}>Add product</Button>
       <Button to="/sell" icon={ShoppingBag}>Quick Sale</Button>
     </PageHeader>
   );
-  const switcher = <ShopSwitch value={shop} onChange={setShop} shops={shops} allowAll className="max-w-full overflow-x-auto" />;
-  if (loading && !data) return <div className="space-y-6">{header}{switcher}<Loading /></div>;
+  if (loading && !data) return <div className="space-y-6">{header}<Loading /></div>;
   if (error) return <ErrorState message={error} onRetry={reload} />;
   const { stock, todaySales, monthSales, monthExpenses, monthNet, parties, lowStock, recent } = data;
   const where = shop ? name(shop) : 'both shops';
   return (
     <div className="space-y-6">
       {header}
-      {switcher}
 
       <section aria-label={`Sales and profit, ${where}`}>
         <StatStrip className="grid-cols-2 lg:grid-cols-4">
           <Stat icon={IndianRupee} label="Today's sales" value={rupees(todaySales.total)} sub={bills(todaySales.count)} />
           <Stat icon={CalendarDays} label="This month's sales" value={rupees(monthSales.total)} sub={bills(monthSales.count)} />
           <Stat icon={WalletCards} label="Month expenses" value={rupees(monthExpenses)} sub={<Link to="/expenses" className="hover:underline">Add / view</Link>} />
-          <Stat icon={PiggyBank} label="Month net profit" value={rupees(monthNet)} tone={monthNet < 0 ? 'red' : 'brand'} sub={`Gross ${rupees(monthSales.profit)} − expenses`} />
+          <Stat icon={PiggyBank} label="Month net profit" value={rupees(monthNet)} tone={monthNet < 0 ? 'red' : 'brand'} sub={shop ? `Gross ${rupees(monthSales.profit)} − this shop's expenses (common excluded)` : `Gross ${rupees(monthSales.profit)} − all expenses`} />
         </StatStrip>
       </section>
 
@@ -65,7 +63,7 @@ export default function Dashboard() {
       </section>
 
       <div className="grid items-start gap-6 lg:grid-cols-3">
-        <Card className="h-[26rem] min-w-0 overflow-y-auto">
+        <Card className="max-h-[26rem] min-w-0 overflow-y-auto">
           <div className="mb-3 flex items-center justify-between">
             <h2 className="text-base font-semibold text-stone-900">Running low</h2>
             <Link to="/products?lowStock=1" className="text-sm font-medium text-brand-700 hover:underline">See all</Link>
@@ -82,7 +80,7 @@ export default function Dashboard() {
             </ul>
           )}
         </Card>
-        <Card className="h-[26rem] min-w-0 overflow-y-auto">
+        <Card className="max-h-[26rem] min-w-0 overflow-y-auto">
           <div className="mb-3 flex items-center justify-between">
             <h2 className="text-base font-semibold text-stone-900">Biggest udhaar</h2>
             <Link to="/customers" className="text-sm font-medium text-brand-700 hover:underline">All customers</Link>
@@ -99,7 +97,7 @@ export default function Dashboard() {
           )}
         </Card>
         {/* Fixed height: the list scrolls inside the card instead of growing the page. */}
-        <Card className="flex h-[26rem] min-w-0 flex-col p-0">
+        <Card className="flex max-h-[26rem] min-w-0 flex-col p-0">
           <div className="flex shrink-0 items-center justify-between border-b border-stone-100 px-5 py-3.5">
             <h2 className="text-base font-semibold text-stone-900">Recent stock activity</h2>
             <span className="text-xs text-stone-500">Last {recent.length}</span>

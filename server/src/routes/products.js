@@ -1,8 +1,8 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import multer from 'multer';
-import { Product, StockMovement, SHOP_CODES, BUCKETS } from '../models.js';
-import { fail, parse, oid, money, text, searchRx, requireAdmin, isAdmin, tx, moveStock, readXlsx, sendXlsx, paged, pageParams, shopCode } from '../lib.js';
+import { Product, StockMovement, BUCKETS } from '../models.js';
+import { fail, parse, oid, money, text, searchRx, requireAdmin, isAdmin, tx, moveStock, readXlsx, sendXlsx, paged, pageParams, shopCode, bucketExpr, lowExpr } from '../lib.js';
 
 const r = Router();
 export default r;
@@ -30,9 +30,6 @@ const productFields = {
 const createIn = z.object({ ...productFields, openingQty: z.number().int().min(0).default(0), openingShop: shopCode.default('S1') });
 const updateIn = z.object(productFields).partial();
 const SALES_HIDDEN = '-purchasePrice -priceHistory';
-// Sellable pieces: one shop's available bucket, or all shops added up.
-const availableExpr = (shop) => (shop ? `$stock.${shop}.available` : { $add: SHOP_CODES.map((c) => `$stock.${c}.available`) });
-const STOCK_SORTS = SHOP_CODES.flatMap((c) => BUCKETS.map((b) => `stock.${c}.${b}`));
 
 r.get('/', async (req, res) => {
   const admin = isAdmin(req);
@@ -44,24 +41,39 @@ r.get('/', async (req, res) => {
     f.$or = ['sku', 'name', 'categories', 'subcategory', 'brand', 'workType', 'colour', 'fabric', 'design', 'groupName'].map((k) => ({ [k]: rx }));
   }
   if (req.query.category) f.categories = String(req.query.category);
-  if (req.query.lowStock === '1') f.$expr = { $lte: [availableExpr(shop), '$lowStockThreshold'] };
-  if (req.query.inStock === '1') f.$expr = { $gt: [availableExpr(shop), 0] };
+  const exprs = [];
+  if (req.query.lowStock === '1') exprs.push(lowExpr(shop));
+  if (req.query.inStock === '1') exprs.push({ $gt: [bucketExpr('available', shop), 0] });
+  if (exprs.length) f.$expr = exprs.length === 1 ? exprs[0] : { $and: exprs };
+  const hidden = admin ? ['_sort'] : ['_sort', 'purchasePrice', 'priceHistory'];
   // Quick Sale feed: in-stock first, then most recently changed. Paged for infinite scroll.
   if (req.query.page && req.query.sort === 'recent') {
     const p = pageParams(req.query, ['recent'], ['recent', -1]);
-    const hidden = admin ? ['_inStock'] : ['_inStock', 'purchasePrice', 'priceHistory'];
     const [out] = await Product.aggregate([
       { $match: f },
-      { $set: { _inStock: { $gt: [availableExpr(shop), 0] } } },
+      { $set: { _sort: { $gt: [bucketExpr('available', shop), 0] } } },
       { $facet: {
-        items: [{ $sort: { _inStock: -1, updatedAt: -1, _id: -1 } }, { $skip: p.skip }, { $limit: p.pageSize }, { $unset: hidden }],
+        items: [{ $sort: { _sort: -1, updatedAt: -1, _id: -1 } }, { $skip: p.skip }, { $limit: p.pageSize }, { $unset: hidden }],
+        total: [{ $count: 'n' }],
+      } },
+    ]);
+    return res.json({ items: out.items, total: out.total[0]?.n || 0, page: p.page, pageSize: p.pageSize });
+  }
+  // Stock columns sort by the chosen shop's bucket, or both shops added up.
+  if (req.query.page && BUCKETS.includes(req.query.sort)) {
+    const p = pageParams(req.query, BUCKETS, ['available', -1]);
+    const [out] = await Product.aggregate([
+      { $match: f },
+      { $set: { _sort: bucketExpr(p.key, shop) } },
+      { $facet: {
+        items: [{ $sort: { _sort: p.dir, name: 1, _id: 1 } }, { $skip: p.skip }, { $limit: p.pageSize }, { $unset: hidden }],
         total: [{ $count: 'n' }],
       } },
     ]);
     return res.json({ items: out.items, total: out.total[0]?.n || 0, page: p.page, pageSize: p.pageSize });
   }
   if (req.query.page) {
-    const sortable = ['name', 'sku', 'categories', 'sellingPrice', 'updatedAt', ...STOCK_SORTS];
+    const sortable = ['name', 'sku', 'categories', 'sellingPrice', 'updatedAt'];
     return res.json(await paged(Product, f, req.query, sortable, ['name', 1], (q) => (admin ? q : q.select(SALES_HIDDEN))));
   }
   // Unpaged form (pickers): capped list.

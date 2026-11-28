@@ -36,7 +36,7 @@ r.post('/transfers', async (req, res) => {
       const p = get(it.productId);
       const ref = { productId: it.productId, referenceType: 'Transfer', referenceId: _id, userId: req.user._id, reason: `Transfer to ${shopName(body.toShop)}` };
       await moveStock({ ...ref, shop: body.fromShop, type: 'TRANSFER_OUT', change: { available: -it.qty } }, session);
-      await moveStock({ ...ref, shop: body.toShop, type: 'TRANSFER_OUT', change: { inTransit: it.qty }, reason: `In transit from ${shopName(body.fromShop)}` }, session);
+      await moveStock({ ...ref, shop: body.toShop, type: 'TRANSFER_INCOMING', change: { inTransit: it.qty }, reason: `In transit from ${shopName(body.fromShop)}` }, session);
       items.push({ productId: it.productId, sku: p.sku, name: p.name, qty: it.qty });
     }
     return Transfer.findByIdAndUpdate(_id, { items }, { new: true, session });
@@ -49,7 +49,7 @@ async function settleTransfer(req, to) {
   parse(oid, req.params.id);
   const note = to === 'CANCELLED' ? parse(z.object({ reason }), req.body).reason : '';
   return tx(async (session) => {
-    const t = await Transfer.findOneAndUpdate({ _id: req.params.id, status: 'SENT' }, { status: to, receivedAt: new Date() }, { new: true, session });
+    const t = await Transfer.findOneAndUpdate({ _id: req.params.id, status: 'SENT' }, { status: to, ...(to === 'RECEIVED' && { receivedAt: new Date() }) }, { new: true, session });
     if (!t) fail(409, 'Transfer is not on the way (already received or cancelled)');
     for (const it of t.items) {
       const ref = { productId: it.productId, referenceType: 'Transfer', referenceId: t._id, userId: req.user._id };
@@ -152,11 +152,24 @@ r.post('/damages', async (req, res) => {
 // Outcome of a damaged lot: repaired pieces go back on sale; returned/written-off leave stock.
 r.post('/damages/:id/resolve', async (req, res) => {
   parse(oid, req.params.id);
-  const body = parse(z.object({ status: z.enum(DAMAGE_OUTCOMES), note: text }), req.body);
+  const body = parse(z.object({ status: z.enum(DAMAGE_OUTCOMES), note: text, qty: z.number().int().min(1).optional() }), req.body);
   const out = await tx(async (session) => {
-    const d = await Damage.findOneAndUpdate({ _id: req.params.id, status: 'PENDING' }, { status: body.status, resolvedNote: body.note, resolvedAt: new Date() }, { new: true, session });
+    let d = await Damage.findOne({ _id: req.params.id, status: 'PENDING' }).session(session);
     if (!d) fail(409, 'Already resolved');
-    const change = body.status === 'REPAIRED' ? { damaged: -d.qty, available: d.qty } : { damaged: -d.qty };
+    const qty = body.qty ?? d.qty;
+    if (qty > d.qty) fail(400, `Only ${d.qty} pieces in this entry`);
+    const outcome = { status: body.status, resolvedNote: body.note, resolvedAt: new Date() };
+    if (qty < d.qty) {
+      // Part of the lot: the rest stays pending, the decided pieces get their own row.
+      d.qty -= qty;
+      await d.save({ session });
+      const { _id, createdAt, updatedAt, ...rest } = d.toObject();
+      [d] = await Damage.create([{ ...rest, qty, ...outcome }], { session });
+    } else {
+      Object.assign(d, outcome);
+      await d.save({ session });
+    }
+    const change = body.status === 'REPAIRED' ? { damaged: -qty, available: qty } : { damaged: -qty };
     await moveStock({
       productId: d.productId, shop: d.shop, type: `DAMAGE_${body.status}`, change,
       referenceType: 'Damage', referenceId: d._id, reason: `${STATUS_LABEL[body.status]}${body.note ? `: ${body.note}` : ''}`, userId: req.user._id,

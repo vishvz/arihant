@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { Product, Sale, Payment, StockMovement, Customer, Supplier, Purchase, Expense, SHOP_CODES, BUCKETS, EXPENSE_CATEGORIES } from '../models.js';
-import { dateRange, sendXlsx, pageParams, parse, shopCode, shopName } from '../lib.js';
+import { dateRange, sendXlsx, pageParams, parse, shopCode, shopName, bucketExpr, lowExpr } from '../lib.js';
 import { withBalances } from './parties.js';
 
 const r = Router(); // mounted behind requireAdmin
@@ -9,7 +9,6 @@ export default r;
 const returned = (s) => s.items.reduce((a, i) => a + i.returnedQty * i.finalPrice, 0);
 const shopOf = (q) => (q.shop ? parse(shopCode, q.shop) : null);
 // One bucket for one shop, or all shops added up (as an aggregation expression).
-const bucketExpr = (b, shop) => (shop ? { $ifNull: [`$stock.${shop}.${b}`, 0] } : { $add: SHOP_CODES.map((c) => ({ $ifNull: [`$stock.${c}.${b}`, 0] })) });
 const bucketOf = (p, b, shop) => (shop ? p.stock?.[shop]?.[b] || 0 : SHOP_CODES.reduce((s, c) => s + (p.stock?.[c]?.[b] || 0), 0));
 
 async function salesTotals(match) {
@@ -58,7 +57,7 @@ r.get('/dashboard', async (req, res) => {
     { $group: {
       _id: null, products: { $sum: 1 },
       ...Object.fromEntries(BUCKETS.map((b) => [b, { $sum: bucketExpr(b, shop) }])),
-      low: { $sum: { $cond: [{ $lte: [available, '$lowStockThreshold'] }, 1, 0] } },
+      low: { $sum: { $cond: [lowExpr(shop), 1, 0] } },
     } },
   ]);
   const stock = stockRow || { products: 0, low: 0, ...Object.fromEntries(BUCKETS.map((b) => [b, 0])) };
@@ -76,7 +75,7 @@ r.get('/dashboard', async (req, res) => {
     Product.aggregate([
       { $match: { isActive: true } },
       { $set: { available } },
-      { $match: { $expr: { $lte: ['$available', '$lowStockThreshold'] } } },
+      { $match: { $expr: lowExpr(shop) } },
       { $sort: { available: 1 } }, { $limit: 10 },
       { $project: { sku: 1, name: 1, colour: 1, available: 1, lowStockThreshold: 1, images: 1 } },
     ]),
@@ -179,7 +178,8 @@ r.get('/slow-moving', async (req, res) => {
       const available = bucketOf(p, 'available', shop);
       return { _id: p._id, sku: p.sku, name: p.name, categories: p.categories, available, soldQty: s?.qty || 0, lastSold: s?.last || null, stockValue: available * p.purchasePrice, addedOn: p.createdAt };
     })
-    .filter((p) => p.available > 0 && p.soldQty <= maxSold)
+    // Products added inside the window have not had a fair chance to sell yet.
+    .filter((p) => p.available > 0 && p.soldQty <= maxSold && new Date(p.addedOn) <= since)
     .sort((a, b) => b.stockValue - a.stockValue);
   if (req.query.format === 'xlsx') {
     return sendXlsx(res, 'slow-moving.xlsx', rows, [
@@ -197,7 +197,7 @@ r.get('/stock', async (req, res) => {
     const b = Object.fromEntries(BUCKETS.map((k) => [k, bucketOf(p, k, shop)]));
     return {
       ...p, ...b, category: (p.categories || []).join(', '), shopSplit: SHOP_CODES.map((c) => `${c}: ${p.stock?.[c]?.available || 0}`).join(' / '),
-      stockValue: b.available * p.purchasePrice, retailValue: b.available * p.sellingPrice, low: b.available <= p.lowStockThreshold,
+      stockValue: b.available * p.purchasePrice, retailValue: b.available * p.sellingPrice, low: b.available <= p.lowStockThreshold && BUCKETS.some((k) => b[k]),
     };
   });
   if (req.query.lowOnly === '1') rows = rows.filter((p) => p.low);

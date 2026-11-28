@@ -12,11 +12,12 @@ export const User = model('User', new Schema({
   username: { type: String, required: true, unique: true, trim: true },
   passwordHash: { type: String, required: true },
   role: { type: String, enum: ['ADMIN', 'SALES'], required: true },
+  defaultShop: { type: String, default: null }, // shop the app opens on for this login
   isActive: { type: Boolean, default: true },
 }, timestamps));
 
 // Shop codes. Two fixed shops; purchasing is central, stock and sales are per shop.
-export const SHOPS = [{ code: 'S1', name: 'Arihant Saree & Blouse' }, { code: 'S2', name: 'Choli by Arihant' }];
+export const SHOPS = [{ code: 'S1', name: 'Arihant Saree & Blouse', short: 'Saree & Blouse' }, { code: 'S2', name: 'Choli by Arihant', short: 'Choli' }];
 export const SHOP_CODES = SHOPS.map((s) => s.code);
 // Every piece of a product in a shop sits in exactly one bucket. Only `available` can be sold.
 export const BUCKETS = ['available', 'reserved', 'damaged', 'inTransit', 'sold'];
@@ -133,7 +134,7 @@ export const StockMovement = model('StockMovement', new Schema({
   type: {
     type: String, required: true,
     enum: ['OPENING', 'PURCHASE_RECEIVE', 'SALE', 'SALE_CANCEL', 'RETURN_RESTOCK', 'RETURN_DAMAGED', 'DAMAGE', 'ADJUSTMENT',
-      'TRANSFER_OUT', 'TRANSFER_IN', 'TRANSFER_CANCEL', 'RESERVE', 'RELEASE', 'DAMAGE_REPAIRED', 'DAMAGE_RETURNED', 'DAMAGE_WRITTEN_OFF'],
+      'TRANSFER_OUT', 'TRANSFER_INCOMING', 'TRANSFER_IN', 'TRANSFER_CANCEL', 'RESERVE', 'RELEASE', 'DAMAGE_REPAIRED', 'DAMAGE_RETURNED', 'DAMAGE_WRITTEN_OFF'],
   },
   change: { type: new Schema(Object.fromEntries(BUCKETS.map((b) => [b, { type: Number, default: 0 }])), { _id: false }), default: () => ({}) },
   referenceType: String,

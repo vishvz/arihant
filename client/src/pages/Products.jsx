@@ -3,12 +3,12 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
   ArrowLeftRight, BookmarkPlus, CheckCircle2, FileSpreadsheet, Loader2, Pencil, Plus, Search, Shirt, SlidersHorizontal, TriangleAlert, Upload, X,
 } from 'lucide-react';
-import { api, rupees, useApi, useListQuery, fmtDateTime, MOVE_LABEL, BUCKETS, bucket, moveSummary } from '../lib.js';
+import { api, rupees, useApi, useListQuery, fmtDateTime, MOVE_LABEL, BUCKETS, bucket, isLow, moveSummary } from '../lib.js';
 import {
   Badge, Button, Card, Empty, ErrorState, ExportButton, Pagination, ErrorText, Field, FileButton, FormSection, Input, Loading, Modal, MoneyInput,
   PageHeader, Select, Table, TableSkeleton, Td, Textarea, Thumb, Toolbar, useAction, useToast,
 } from '../ui.jsx';
-import { ShopSwitch, useAuth, useShop } from '../App.jsx';
+import { useAuth, useShop } from '../App.jsx';
 
 const BUCKET_TONE = { available: 'font-semibold text-stone-900', reserved: 'text-amber-700', damaged: 'text-sindoor', inTransit: 'text-sky-700', sold: 'text-stone-500' };
 const Num = ({ n, b }) => (n ? <span className={BUCKET_TONE[b]}>{n}</span> : <span className="text-stone-300">0</span>);
@@ -17,7 +17,7 @@ export function ProductList() {
   const [params, setParams] = useSearchParams();
   const [q, setQ] = useState(params.get('q') || '');
   const [importing, setImporting] = useState(false);
-  const { shop, setShop, shops } = useShop('shop.filter', true);
+  const { shop, shops } = useShop();
   const category = params.get('category') || '';
   const lowStock = params.get('lowStock') === '1';
   const archived = params.get('archived') === '1';
@@ -26,15 +26,20 @@ export function ProductList() {
   }, { sort: 'name' });
   const { rows, error, loading, reload } = list;
   const { data: options } = useApi('/products/options');
-  const set = (k, v) => { const p = new URLSearchParams(params); if (v) p.set(k, v); else p.delete(k); setParams(p, { replace: true }); };
+  // Functional update: the delayed search write must not overwrite a filter ticked in the meantime.
+  const set = (k, v) => setParams((prev) => {
+    const p = new URLSearchParams(prev);
+    if (v) p.set(k, v); else p.delete(k);
+    return p;
+  }, { replace: true });
   useEffect(() => {
+    if (q.trim() === (params.get('q') || '')) return undefined; // nothing typed: don't touch the URL
     const t = setTimeout(() => set('q', q.trim()), 300);
     return () => clearTimeout(t);
   }, [q]); // eslint-disable-line react-hooks/exhaustive-deps
   const filtered = Boolean(params.get('q') || category || lowStock || archived);
   const clearFilters = () => { setQ(''); setParams(new URLSearchParams(), { replace: true }); };
-  // Bucket columns sort on the server only for one shop; "All shops" totals are computed.
-  const bucketHead = BUCKETS.map(([k, label]) => (shop ? { label, key: `stock.${shop}.${k}`, firstDir: 'desc' } : label));
+  const bucketHead = BUCKETS.map(([k, label]) => ({ label, key: k, firstDir: 'desc' }));
 
   return (
     <div>
@@ -43,7 +48,6 @@ export function ProductList() {
         <ExportButton href={`/api/v1/reports/stock?format=xlsx${shop ? `&shop=${shop}` : ''}`}>Export Excel</ExportButton>
         <Button to="/products/new" icon={Plus}>Add product</Button>
       </PageHeader>
-      <ShopSwitch value={shop} onChange={setShop} shops={shops} allowAll className="mb-3 max-w-full overflow-x-auto" />
       <Toolbar>
         <div className="relative w-full sm:w-72">
           <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-stone-400" aria-hidden="true" />
@@ -69,6 +73,40 @@ export function ProductList() {
             )}
         </Card>
       ) : (
+        <>
+        {/* Phone: one card per product so stock is visible without sideways scrolling. */}
+        <ul className="space-y-2 md:hidden">
+          {rows?.map((p) => {
+            const avail = bucket(p, 'available', shop);
+            const others = BUCKETS.filter(([k]) => k !== 'available' && bucket(p, k, shop));
+            return (
+              <li key={p._id} className={p.isActive ? '' : 'opacity-50'}>
+                <Link to={`/products/${p._id}`} className="flex gap-3 rounded-xl border border-stone-200/80 bg-white p-3 shadow-xs active:bg-stone-50">
+                  <Thumb src={p.images?.[0]} alt={p.name} colour={p.colour} className="h-14 w-14" />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="truncate font-medium text-stone-900">{p.name}</div>
+                        <div className="truncate text-xs text-stone-500">{[p.sku, p.size && `Size ${p.size}`, p.colour].filter(Boolean).join(', ')}</div>
+                      </div>
+                      <div className="shrink-0 text-right text-sm font-semibold">{rupees(p.sellingPrice)}</div>
+                    </div>
+                    <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+                      {shop
+                        ? <span><span className="text-base font-semibold text-stone-900">{avail}</span> available</span>
+                        : shops.map((x) => <span key={x.code}>{x.short}: <b className="text-sm text-stone-900">{p.stock?.[x.code]?.available || 0}</b></span>)}
+                      {isLow(p, shop) && <Badge tone={avail ? 'gold' : 'red'}>{avail ? 'Low' : 'Out'}</Badge>}
+                      {others.map(([k, label]) => <span key={k} className={BUCKET_TONE[k]}>{bucket(p, k, shop)} {label.toLowerCase()}</span>)}
+                      {!p.isActive && <Badge>Archived</Badge>}
+                    </div>
+                  </div>
+                </Link>
+              </li>
+            );
+          })}
+          <li className="overflow-hidden rounded-xl border border-stone-200/80 bg-white"><Pagination {...list.pageProps} /></li>
+        </ul>
+        <div className="hidden md:block">
         <Table
           head={[{ label: 'Product', key: 'name' }, 'Category', { label: 'Price', key: 'sellingPrice', firstDir: 'desc' }, ...bucketHead, '']}
           {...list.sortProps} footer={<Pagination {...list.pageProps} />}
@@ -91,7 +129,8 @@ export function ProductList() {
                 {BUCKETS.map(([k]) => (
                   <Td key={k} className="whitespace-nowrap">
                     <Num n={bucket(p, k, shop)} b={k} />
-                    {k === 'available' && avail <= p.lowStockThreshold && <span className="ml-2"><Badge tone={avail ? 'gold' : 'red'}>{avail ? 'Low' : 'Out'}</Badge></span>}
+                    {k === 'available' && isLow(p, shop) && <span className="ml-2"><Badge tone={avail ? 'gold' : 'red'}>{avail ? 'Low' : 'Out'}</Badge></span>}
+                    {k === 'available' && !shop && <div className="text-[11px] text-stone-500">{shops.map((x) => `${x.short} ${p.stock?.[x.code]?.available || 0}`).join(' · ')}</div>}
                   </Td>
                 ))}
                 <Td>{!p.isActive && <Badge>Archived</Badge>}</Td>
@@ -99,6 +138,8 @@ export function ProductList() {
             );
           })}
         </Table>
+        </div>
+        </>
       )}
       {importing && <ImportModal onClose={() => setImporting(false)} onDone={reload} />}
     </div>
@@ -221,7 +262,8 @@ export function ProductForm() {
   const navigate = useNavigate();
   const toast = useToast();
   const { user } = useAuth();
-  const [form, setForm] = useState(id ? null : EMPTY);
+  const { shop: currentShop } = useShop();
+  const [form, setForm] = useState(id ? null : { ...EMPTY, openingShop: currentShop || 'S1' });
   const [variants, setVariants] = useState({ on: false, colours: '', sizes: '', qty: {} });
   const [loadError, setLoadError] = useState('');
   const { data: options } = useApi('/products/options');
@@ -405,7 +447,7 @@ export function ProductDetail() {
                 {BUCKETS.map(([k]) => (
                   <Td key={k} className="text-base">
                     <Num n={b[k] || 0} b={k} />
-                    {k === 'available' && (b.available || 0) <= p.lowStockThreshold && <span className="ml-2"><Badge tone={b.available ? 'gold' : 'red'}>{b.available ? 'Low' : 'Out'}</Badge></span>}
+                    {k === 'available' && isLow(p, s.code) && <span className="ml-2"><Badge tone={b.available ? 'gold' : 'red'}>{b.available ? 'Low' : 'Out'}</Badge></span>}
                   </Td>
                 ))}
                 <Td>

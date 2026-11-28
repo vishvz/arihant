@@ -5,7 +5,7 @@ import {
   Badge, Button, Card, Empty, ErrorState, ExportButton, ErrorText, Field, Input, Modal, PageHeader, Pagination, Select, Table, TableSkeleton, Td, Toolbar,
   useAction, useToast,
 } from '../ui.jsx';
-import { ShopSwitch, useShop } from '../App.jsx';
+import { useShop } from '../App.jsx';
 
 const PRESETS = [
   ['Today', () => [new Date(), new Date()]],
@@ -14,7 +14,7 @@ const PRESETS = [
 ];
 
 export default function Sales() {
-  const { shop, setShop, shops, name } = useShop('shop.filter', true);
+  const { shop, name } = useShop();
   const [range, setRange] = useState({ from: toInputDate(addDays(new Date(), -6)), to: toInputDate(new Date()) });
   const [filter, setFilter] = useState({ q: '', paymentMethod: '', status: '' });
   const [open, setOpen] = useState(null);
@@ -38,7 +38,6 @@ export default function Sales() {
         <Button variant="outline" icon={FilePen} to="/sell?paper=1">Enter paper slip</Button>
         <ExportButton href={`/api/v1/sales?${exportQs}&format=xlsx`} />
       </PageHeader>
-      <ShopSwitch value={shop} onChange={setShop} shops={shops} allowAll className="mb-3 max-w-full overflow-x-auto" />
       <Toolbar>
         <div className="flex w-full flex-wrap gap-1 sm:w-auto" role="group" aria-label="Date range">
           {PRESETS.map(([label, fn]) => (
@@ -156,6 +155,7 @@ function CancelModal({ sale, onClose, onDone }) {
     <Modal title={`Cancel ${sale.invoiceNumber}`} onClose={onClose}>
       <form className="space-y-4" onSubmit={submit}>
         <p className="text-sm text-stone-600">All unreturned pieces go back to stock. The bill stays in history, marked cancelled. This cannot be undone.</p>
+        {sale.paidNow > 0 && <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800 ring-1 ring-amber-200">{rupees(sale.paidNow)} paid at the counter stays on {sale.customerId?.name || 'the customer'}&rsquo;s account as advance. Refund it from the customer page if you give the cash back.</p>}
         <Field label="Reason" required><Input value={reason} onChange={(e) => setReason(e.target.value)} required minLength={3} autoFocus placeholder="e.g. entered by mistake" /></Field>
         <ErrorText>{error}</ErrorText>
         <Button type="submit" variant="dangerSolid" disabled={busy} className="w-full">{busy ? 'Cancelling…' : 'Cancel sale'}</Button>

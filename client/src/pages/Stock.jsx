@@ -6,7 +6,7 @@ import {
   Badge, Button, Card, Empty, ErrorState, ErrorText, ExportButton, Field, Input, Modal, PageHeader, Pagination, Select, Table, TableSkeleton, Td, Toolbar,
   useAction, useConfirm, useToast,
 } from '../ui.jsx';
-import { ShopSwitch, useShop } from '../App.jsx';
+import { useShop } from '../App.jsx';
 import { ProductPicker } from './Purchases.jsx';
 
 const TABS = [['transfers', 'Transfers'], ['bookings', 'Booked (reserved)'], ['damage', 'Damage register']];
@@ -14,7 +14,7 @@ const TABS = [['transfers', 'Transfers'], ['bookings', 'Booked (reserved)'], ['d
 export default function Stock() {
   const [params, setParams] = useSearchParams();
   const tab = TABS.some(([k]) => k === params.get('tab')) ? params.get('tab') : 'transfers';
-  const shopState = useShop('shop.filter', true);
+  const shopState = useShop();
   return (
     <div>
       <PageHeader title="Transfers & damage" subtitle="Move stock between shops, hold pieces for customers, and track damaged pieces" />
@@ -28,7 +28,6 @@ export default function Stock() {
           </button>
         ))}
       </div>
-      <ShopSwitch value={shopState.shop} onChange={shopState.setShop} shops={shopState.shops} allowAll className="mb-3 max-w-full overflow-x-auto" />
       {tab === 'transfers' && <Transfers {...shopState} />}
       {tab === 'bookings' && <Bookings {...shopState} />}
       {tab === 'damage' && <DamageRegister {...shopState} />}
@@ -103,7 +102,8 @@ function NewTransfer({ shops, initialFrom, onClose, onDone }) {
   const [form, setForm] = useState({ fromShop: initialFrom, toShop: shops.find((s) => s.code !== initialFrom).code, note: '', items: [] });
   const { busy, error, run } = useAction();
   const toast = useToast();
-  const setFrom = (fromShop) => setForm({ ...form, fromShop, toShop: shops.find((s) => s.code !== fromShop).code });
+  // Lines were picked against the old shop's stock, so changing the sending shop starts the list again.
+  const setFrom = (fromShop) => setForm({ ...form, fromShop, toShop: shops.find((s) => s.code !== fromShop).code, items: [] });
   const submit = (e) => {
     e.preventDefault();
     run(async () => {
@@ -120,7 +120,7 @@ function NewTransfer({ shops, initialFrom, onClose, onDone }) {
           <Field label="From shop"><Select value={form.fromShop} onChange={(e) => setFrom(e.target.value)}>{shops.map((s) => <option key={s.code} value={s.code}>{s.name}</option>)}</Select></Field>
           <Field label="To shop"><Input value={shops.find((s) => s.code === form.toShop).name} disabled /></Field>
         </div>
-        <ProductPicker shop={form.fromShop} placeholder="Search a product to send…" onPick={(p) => setForm((f) => (f.items.some((i) => i.productId === p._id) ? f : { ...f, items: [...f.items, { productId: p._id, sku: p.sku, name: p.name, max: p.stock?.[f.fromShop]?.available || 0, qty: 1 }] }))} />
+        <ProductPicker key={form.fromShop} shop={form.fromShop} inStockOnly placeholder="Search a product to send…" onPick={(p) => setForm((f) => (f.items.some((i) => i.productId === p._id) ? f : { ...f, items: [...f.items, { productId: p._id, sku: p.sku, name: p.name, max: p.stock?.[f.fromShop]?.available || 0, qty: 1 }] }))} />
         {form.items.length > 0 && (
           <Table head={['Product', 'Available', 'Send', '']}>
             {form.items.map((l, i) => (
@@ -234,7 +234,7 @@ function DamageRegister({ shop, name }) {
 }
 
 function ResolveDamage({ damage, onClose, onDone }) {
-  const [form, setForm] = useState({ status: 'REPAIRED', note: '' });
+  const [form, setForm] = useState({ status: 'REPAIRED', note: '', qty: damage.qty });
   const { busy, error, run } = useAction();
   const toast = useToast();
   const help = {
@@ -245,8 +245,8 @@ function ResolveDamage({ damage, onClose, onDone }) {
   const submit = (e) => {
     e.preventDefault();
     run(async () => {
-      await api(`/stock/damages/${damage._id}/resolve`, { method: 'POST', body: form });
-      toast(`${damage.sku}: ${DAMAGE_STATUS[form.status].toLowerCase()}`);
+      await api(`/stock/damages/${damage._id}/resolve`, { method: 'POST', body: { ...form, qty: Number(form.qty) } });
+      toast(`${form.qty} × ${damage.sku}: ${DAMAGE_STATUS[form.status].toLowerCase()}`);
       onDone();
     });
   };
@@ -259,6 +259,11 @@ function ResolveDamage({ damage, onClose, onDone }) {
             {['REPAIRED', 'RETURNED', 'WRITTEN_OFF'].map((k) => <option key={k} value={k}>{DAMAGE_STATUS[k]}</option>)}
           </Select>
         </Field>
+        {damage.qty > 1 && (
+          <Field label="How many pieces" hint={`Out of ${damage.qty}. The rest stay pending, so you can decide them separately.`}>
+            <Input type="number" min="1" max={damage.qty} value={form.qty} onChange={(e) => setForm({ ...form, qty: e.target.value })} required />
+          </Field>
+        )}
         <Field label="Note"><Input value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} placeholder="e.g. tailor fixed border, sent back with parcel" /></Field>
         <ErrorText>{error}</ErrorText>
         <Button type="submit" disabled={busy} className="w-full">{busy ? 'Saving…' : 'Save outcome'}</Button>

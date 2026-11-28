@@ -6,7 +6,7 @@ import {
 } from 'lucide-react';
 import { api, rupees, useApi, newKey, fmtDateTime, toInputDate, METHOD_LABEL } from '../lib.js';
 import { Button, ErrorText, Field, Input, Modal, MoneyInput, Thumb, useAction, useToast } from '../ui.jsx';
-import { Brand, OfflineBanner, ShopSwitch, useAuth, useShop } from '../App.jsx';
+import { Brand, OfflineBanner, useAuth, useShop } from '../App.jsx';
 import { ChangePasswordModal } from './Users.jsx';
 
 const PAY = [
@@ -62,10 +62,12 @@ export default function QuickSale() {
   const [q, setQ] = useState('');
   const [debounced, setDebounced] = useState('');
   useEffect(() => { const t = setTimeout(() => setDebounced(q.trim()), 250); return () => clearTimeout(t); }, [q]);
-  const { shop, setShop, shops, name: shopName } = useShop('shop.sell');
+  const { shop, setShop, shops, name: shopName } = useShop();
   const products = useProductFeed(debounced, shop);
   // Only this shop's available bucket can be sold; reserved, damaged and in-transit pieces never count here.
   const avail = (p) => p.stock?.[shop]?.available || 0;
+  // "4 in Choli" when this shop has none, so papa knows to ask for a transfer.
+  const elsewhere = (p) => shops.filter((x) => x.code !== shop && p.stock?.[x.code]?.available).map((x) => `${p.stock[x.code].available} in ${x.short}`).join(', ');
 
   const [cart, setCart] = useState([]); // [{ product, qty, finalPrice }]
   const keyRef = useRef(newKey()); // one idempotency key per cart; a changed cart gets a new key
@@ -83,6 +85,12 @@ export default function QuickSale() {
   const [pwOpen, setPwOpen] = useState(false);
 
   const updateCart = (fn) => { keyRef.current = newKey(); setCart(fn); };
+  // A cart belongs to one shop's stock; switching shop starts a fresh cart.
+  useEffect(() => { setCart([]); keyRef.current = newKey(); }, [shop]);
+  const switchShop = (v) => {
+    if (count && !window.confirm(`Switch shop? The ${count} piece${count > 1 ? 's' : ''} in the cart will be removed.`)) return;
+    setShop(v);
+  };
   const add = (p) => updateCart((c) => {
     const line = c.find((l) => l.product._id === p._id);
     if (line) return c.map((l) => (l === line ? { ...l, qty: Math.min(l.qty + 1, avail(p)) } : l));
@@ -129,13 +137,16 @@ export default function QuickSale() {
               )}
             </div>
           </div>
-          {view === 'shop' && (
-            <div className="mt-2.5 flex items-center gap-2 overflow-x-auto">
-              <ShopSwitch value={shop} onChange={(v) => !count && setShop(v)} shops={shops} />
-              {count > 0 && <span className="shrink-0 text-xs text-stone-500">Finish this sale to switch shop</span>}
-            </div>
+          {view === 'shop' && shop && (
+            <label className="mt-2.5 flex items-center gap-2 text-sm text-stone-600">
+              Selling in
+              <select value={shop} onChange={(e) => switchShop(e.target.value)} aria-label="Shop you are selling in"
+                className="h-9 flex-1 rounded-lg border border-brand-200 bg-brand-50 px-2 font-semibold text-brand-900 sm:flex-none">
+                {shops.map((x) => <option key={x.code} value={x.code}>{x.name}</option>)}
+              </select>
+            </label>
           )}
-          {view === 'shop' && (
+          {view === 'shop' && shop && (
             <div className="relative mt-2.5">
               <Search size={18} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-stone-400" aria-hidden="true" />
               <Input
@@ -149,7 +160,15 @@ export default function QuickSale() {
       </header>
       <OfflineBanner />
 
-      {view === 'shop' && (
+      {view === 'shop' && !shop && (
+        <main className="mx-auto w-full max-w-lg flex-1 space-y-3 p-4 pt-10 text-center">
+          <h2 className="text-xl font-semibold tracking-tight">Which shop are you selling in?</h2>
+          {shops.map((x) => (
+            <button key={x.code} type="button" onClick={() => setShop(x.code)} className="block w-full rounded-2xl bg-white px-4 py-5 text-lg font-semibold text-brand-900 shadow-xs ring-1 ring-stone-200 active:bg-brand-50">{x.name}</button>
+          ))}
+        </main>
+      )}
+      {view === 'shop' && shop && (
         <main className="mx-auto w-full max-w-6xl flex-1 p-3 pb-28">
           <ErrorText>{products.error}</ErrorText>
           {products.total === 0 && !products.loading && <p className="py-10 text-center text-stone-500">{debounced ? `No products match “${debounced}”.` : 'No products yet.'}</p>}
@@ -167,7 +186,8 @@ export default function QuickSale() {
                     <div className="mt-auto flex flex-wrap items-end justify-between gap-2 pt-2">
                       <div>
                         <div className="text-lg font-semibold tracking-tight">{rupees(p.sellingPrice)}</div>
-                        <div className={`text-xs ${stock <= p.lowStockThreshold ? 'font-medium text-sindoor' : 'text-stone-500'}`}>{stock ? `${stock} left` : 'Out of stock'}</div>
+                        <div className={`text-xs ${stock <= p.lowStockThreshold ? 'font-medium text-sindoor' : 'text-stone-500'}`}>{stock ? `${stock} left` : 'Out of stock here'}</div>
+                        {!stock && elsewhere(p) && <div className="text-xs text-stone-500">{elsewhere(p)}</div>}
                       </div>
                       {qty > 0 ? (
                         <div className="flex w-full items-center justify-between rounded-xl bg-brand-700 text-white shadow-sm" role="group" aria-label={`${p.name} quantity`}>
@@ -237,7 +257,8 @@ function Checkout({ cart, total, setLine, onBack, onDone, idempotencyKey, paperM
   const complete = () => run(async () => {
     if (method === 'UDHAAR' && !customer) throw new Error('Choose the customer for Udhaar');
     const body = {
-      idempotencyKey, shop, paymentMethod: method, customerId: customer?._id || null,
+      // Same cart + same payment = same bill on a retry; any change to payment makes it a different bill.
+      idempotencyKey: `${idempotencyKey}:${method}:${customer?._id || '-'}:${paidNow.amount || 0}${paidNow.method[0]}`, shop, paymentMethod: method, customerId: customer?._id || null,
       items: cart.map((l) => ({ productId: l.product._id, qty: l.qty, finalPrice: l.finalPrice })),
     };
     if (method === 'UDHAAR' && paidNow.amount > 0) {

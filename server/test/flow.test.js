@@ -441,3 +441,70 @@ test('expenses: shop-wise records reduce net profit', async () => {
   const slow = await ok('admin', 'GET', '/reports/slow-moving?days=30');
   assert.ok(slow.items.every((x) => x.available > 0 && x.soldQty === 0));
 });
+
+test('migrate script converts pre-two-shop data in place and is safe to rerun', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const db = mongoose.connection.db;
+  const _id = new mongoose.Types.ObjectId();
+  const saleId = new mongoose.Types.ObjectId();
+  await db.collection('products').insertOne({ _id, sku: 'OLD1', name: 'Old Saree', category: 'Saree', stockQty: 3, damagedQty: 2, purchasePrice: 50000, sellingPrice: 90000, lowStockThreshold: 1, isActive: true, images: [], priceHistory: [] });
+  await db.collection('stockmovements').insertMany([
+    { productId: _id, type: 'OPENING', qtyChange: 6, damagedChange: 0 },
+    { productId: _id, type: 'SALE', qtyChange: -1, damagedChange: 0, referenceId: saleId },
+    { productId: _id, type: 'DAMAGE', qtyChange: -2, damagedChange: 2 },
+  ]);
+  await db.collection('sales').insertOne({ _id: saleId, invoiceNumber: 'OLD-INV', idempotencyKey: 'old-sale-key', paymentMethod: 'CASH', status: 'COMPLETED', items: [], totalAmount: 0, saleDate: new Date() });
+  const run = () => execFileSync(process.execPath, ['scripts/migrate-shops.js'], { cwd: new URL('..', import.meta.url), env: { ...process.env, MONGODB_URI: repl.getUri('arihant_test') } }).toString();
+  assert.match(run(), /Migrated 1 products, 3 stock movements, 1 sales; opened 1 damage/);
+  assert.match(run(), /Migrated 0 products, 0 stock movements, 0 sales; opened 0 damage/, 'second run changes nothing');
+  const p = await stockOf(_id);
+  assert.deepEqual([p.available, p.damaged, p.sold], [3, 2, 1]);
+  assert.deepEqual(p.categories, ['Saree']);
+  assert.equal(p.stockQty, 3, 'old field gone; helper alias only');
+  assert.equal((await db.collection('products').findOne({ _id })).stockQty, undefined);
+  assert.equal((await db.collection('sales').findOne({ _id: saleId })).shop, 'S1');
+  const moves = await StockMovement.find({ productId: _id }).lean();
+  for (const b of ['available', 'damaged', 'sold']) assert.equal(moves.reduce((s, m) => s + (m.change?.[b] || 0), 0), p[b], `${b} ledger matches`);
+  assert.equal((await Damage.findOne({ productId: _id })).status, 'PENDING');
+  assert.equal((await sale('papa', [{ productId: _id, qty: 3 }])).status, 201, 'migrated stock is sellable in Shop 1');
+});
+
+test('filters: per-shop low stock ignores products never kept there; stock sort works for one shop and both', async () => {
+  const sareeOnlyS1 = await ok('admin', 'POST', '/products', { sku: 'LOWT1', name: 'Low Test Saree', sellingPrice: 1000, lowStockThreshold: 5, openingQty: 2, openingShop: 'S1' });
+  const lowS1 = await ok('admin', 'GET', '/products?page=1&pageSize=100&lowStock=1&shop=S1');
+  const lowS2 = await ok('admin', 'GET', '/products?page=1&pageSize=100&lowStock=1&shop=S2');
+  assert.ok(lowS1.items.some((p) => p._id === sareeOnlyS1._id), 'low in the shop that stocks it');
+  assert.ok(!lowS2.items.some((p) => p._id === sareeOnlyS1._id), 'not "out" in a shop that never had it');
+  const both = await ok('admin', 'GET', '/products?page=1&pageSize=100&lowStock=1&inStock=1');
+  assert.ok(both.items.every((p) => p.stock.S1.available + p.stock.S2.available > 0), 'low + in-stock combine');
+  for (const shop of ['S1', 'S2', '']) {
+    const r = await ok('admin', 'GET', `/products?page=1&pageSize=100&sort=available&dir=desc${shop ? `&shop=${shop}` : ''}`);
+    const n = r.items.map((p) => (shop ? p.stock[shop].available : p.stock.S1.available + p.stock.S2.available));
+    assert.deepEqual(n, [...n].sort((a, b) => b - a), `sorted by available (${shop || 'both'})`);
+    assert.equal(r.items[0]._sort, undefined, 'helper field hidden');
+  }
+});
+
+test('damage: part of a lot can be repaired and the rest written off', async () => {
+  const p = await ok('admin', 'POST', '/products', { sku: 'DMG5', name: 'Five damaged', sellingPrice: 1000, openingQty: 5, openingShop: 'S2' });
+  await ok('admin', 'POST', '/stock/damages', { productId: p._id, shop: 'S2', qty: 5, reason: 'water damage' });
+  const d = (await ok('admin', 'GET', `/stock/damages?productId=${p._id}`)).items[0];
+  assert.equal((await call('admin', 'POST', `/stock/damages/${d._id}/resolve`, { status: 'REPAIRED', qty: 6 })).status, 400);
+  await ok('admin', 'POST', `/stock/damages/${d._id}/resolve`, { status: 'REPAIRED', qty: 3 });
+  await ok('admin', 'POST', `/stock/damages/${d._id}/resolve`, { status: 'WRITTEN_OFF' });
+  const s = await stockOf(p._id, 'S2');
+  assert.deepEqual([s.available, s.damaged], [3, 0]);
+  const rows = (await ok('admin', 'GET', `/stock/damages?productId=${p._id}`)).items;
+  assert.deepEqual(rows.map((r) => `${r.status}:${r.qty}`).sort(), ['REPAIRED:3', 'WRITTEN_OFF:2']);
+});
+
+test('purchase payments cannot exceed the bill; transfer shows as incoming at the receiving shop', async () => {
+  const pur = await ok('admin', 'POST', '/purchases', { supplierId: ctx.supplier, status: 'ORDERED', items: [{ productId: ctx.choli, orderedQty: 1, unitCost: 10000 }] });
+  assert.equal((await call('admin', 'POST', `/purchases/${pur._id}/payments`, { amount: 10001, method: 'CASH' })).status, 400);
+  await ok('admin', 'POST', `/purchases/${pur._id}/payments`, { amount: 10000, method: 'CASH' });
+  assert.equal((await call('admin', 'POST', `/purchases/${pur._id}/payments`, { amount: 1, method: 'CASH' })).status, 400, 'fully paid');
+  const t = await ok('admin', 'POST', '/stock/transfers', { fromShop: 'S1', toShop: 'S2', items: [{ productId: ctx.sar001, qty: 1 }] });
+  assert.ok(await StockMovement.exists({ referenceId: t._id, shop: 'S2', type: 'TRANSFER_INCOMING' }));
+  const c = await ok('admin', 'POST', `/stock/transfers/${t._id}/cancel`, { reason: 'test' });
+  assert.equal(c.receivedAt, undefined, 'cancelled transfer has no received date');
+});

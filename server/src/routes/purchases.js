@@ -128,6 +128,8 @@ r.post('/:id/payments', async (req, res) => {
     const p = await Purchase.findById(req.params.id).session(session);
     if (!p) fail(404, 'Purchase not found');
     if (p.status === 'CANCELLED') fail(409, 'Purchase is cancelled');
+    const paid = (await paidFor([p._id])).get(String(p._id)) || 0;
+    if (paid + body.amount > p.totalAmount) fail(400, `Only ${(p.totalAmount - paid) / 100} rupees left to pay on this purchase`);
     await payPurchase(p, body, req.user._id, session);
   });
   res.status(201).json({ ok: true });
