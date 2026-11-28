@@ -73,7 +73,7 @@ function Transfers({ shop, shops, name }) {
       {list.error ? <ErrorState message={list.error} onRetry={list.reload} /> : list.loading && !list.rows ? <TableSkeleton cols={6} /> : list.rows?.length === 0 ? (
         <Card className="p-0"><Empty icon={ArrowLeftRight} title="No transfers" action={<Button icon={Plus} onClick={() => setCreating(true)}>New transfer</Button>}>Send stock from one shop to the other.</Empty></Card>
       ) : (
-        <Table head={[{ label: 'Sent', key: 'createdAt', firstDir: 'desc' }, 'No.', 'Route', 'Items', 'Status', '']} {...list.sortProps} footer={<Pagination {...list.pageProps} />}>
+        <Table head={[{ label: 'Sent', key: 'createdAt', firstDir: 'desc' }, 'No.', 'Route', 'Items', 'Status', '']} titleCol={1} {...list.sortProps} footer={<Pagination {...list.pageProps} />}>
           {list.rows?.map((t) => (
             <tr key={t._id}>
               <Td className="whitespace-nowrap text-xs text-stone-500">{fmtDateTime(t.createdAt)}<div>{t.createdBy?.name}</div></Td>
@@ -164,7 +164,7 @@ function Bookings({ shop, name }) {
       {list.error ? <ErrorState message={list.error} onRetry={list.reload} /> : list.loading && !list.rows ? <TableSkeleton cols={6} /> : list.rows?.length === 0 ? (
         <Card className="p-0"><Empty icon={BookmarkCheck} title={status === 'ACTIVE' ? 'No active bookings' : 'Nothing released yet'}>Open a product and tap Book to hold pieces for a customer.</Empty></Card>
       ) : (
-        <Table head={[{ label: 'Booked', key: 'createdAt', firstDir: 'desc' }, 'Product', 'Shop', 'Pieces', 'Customer', '']} {...list.sortProps} footer={<Pagination {...list.pageProps} />}>
+        <Table head={[{ label: 'Booked', key: 'createdAt', firstDir: 'desc' }, 'Product', 'Shop', 'Pieces', 'Customer', '']} titleCol={1} {...list.sortProps} footer={<Pagination {...list.pageProps} />}>
           {list.rows?.map((b) => (
             <tr key={b._id}>
               <Td className="whitespace-nowrap text-xs text-stone-500">{fmtDateTime(b.createdAt)}</Td>
@@ -209,7 +209,7 @@ function DamageRegister({ shop, name }) {
       {list.error ? <ErrorState message={list.error} onRetry={list.reload} /> : list.loading && !list.rows ? <TableSkeleton cols={8} /> : list.rows?.length === 0 ? (
         <Card className="p-0"><Empty icon={TriangleAlert} title="No damage entries">Pieces marked damaged on a product page, in a parcel, or in a customer return show up here.</Empty></Card>
       ) : (
-        <Table head={[{ label: 'Date', key: 'date', firstDir: 'desc' }, { label: 'Product', key: 'sku' }, 'Shop', { label: 'Qty', key: 'qty', firstDir: 'desc' }, 'Reason', 'Cost', 'Responsible', { label: 'Outcome', key: 'status' }]} {...list.sortProps} footer={<Pagination {...list.pageProps} />}>
+        <Table head={[{ label: 'Date', key: 'date', firstDir: 'desc' }, { label: 'Product', key: 'sku' }, 'Shop', { label: 'Qty', key: 'qty', firstDir: 'desc' }, 'Reason', 'Cost', 'Responsible', { label: 'Outcome', key: 'status' }]} titleCol={1} {...list.sortProps} footer={<Pagination {...list.pageProps} />}>
           {list.rows?.map((d) => (
             <tr key={d._id}>
               <Td className="whitespace-nowrap text-xs text-stone-500">{fmtDate(d.date)}</Td>

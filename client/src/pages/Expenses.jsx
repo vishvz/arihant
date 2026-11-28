@@ -51,7 +51,7 @@ export default function Expenses() {
       ) : (
         <Table
           head={[{ label: 'Date', key: 'date', firstDir: 'desc' }, { label: 'Category', key: 'category' }, { label: 'Shop', key: 'shop' }, 'Note', 'Paid by', { label: 'Amount', key: 'amount', firstDir: 'desc', align: 'right' }, '']}
-          {...list.sortProps} footer={<Pagination {...list.pageProps} />}
+          titleCol={1} {...list.sortProps} footer={<Pagination {...list.pageProps} />}
         >
           {list.rows?.map((e) => (
             <tr key={e._id}>

@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useState } from 'react';
-import { Navigate, NavLink, Outlet, Route, Routes, useLocation } from 'react-router-dom';
+import { Link, Navigate, NavLink, Outlet, Route, Routes, useLocation } from 'react-router-dom';
 import { api, useOnline, stored } from './lib.js';
 import { Button, ErrorText, FeedbackProvider, Field, Input, Loading, useAction } from './ui.jsx';
 import {
@@ -206,6 +206,33 @@ function NavLinks() {
   );
 }
 
+// Phone: the four screens used most sit one tap away; everything else is under More.
+const TABS = [['/', 'Home', LayoutDashboard], ['/sell', 'Sell', ShoppingBag], ['/products', 'Products', Shirt], ['/sales', 'Sales', ReceiptText]];
+
+function BottomNav({ onMore, moreOpen }) {
+  const location = useLocation();
+  const inTabs = TABS.some(([to]) => (to === '/' ? location.pathname === '/' : location.pathname.startsWith(to)));
+  const item = 'flex flex-1 flex-col items-center gap-0.5 pt-2 pb-1.5 text-[11px] font-medium';
+  return (
+    <nav aria-label="Main" className="fixed inset-x-0 bottom-0 z-30 flex border-t border-stone-200 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden">
+      {TABS.map(([to, label, Icon]) => (
+        <NavLink key={to} to={to} end={to === '/'} className={({ isActive }) => `${item} ${isActive ? 'text-brand-800' : 'text-stone-500'}`}>
+          {({ isActive }) => (
+            <>
+              <span className={`grid h-7 w-12 place-items-center rounded-full transition-colors ${isActive ? 'bg-brand-100' : ''}`}><Icon size={20} strokeWidth={isActive ? 2.25 : 1.75} aria-hidden="true" /></span>
+              {label}
+            </>
+          )}
+        </NavLink>
+      ))}
+      <button type="button" onClick={onMore} aria-expanded={moreOpen} aria-controls="mobile-nav" className={`${item} ${!inTabs || moreOpen ? 'text-brand-800' : 'text-stone-500'}`}>
+        <span className={`grid h-7 w-12 place-items-center rounded-full ${!inTabs ? 'bg-brand-100' : ''}`}><Menu size={20} aria-hidden="true" /></span>
+        More
+      </button>
+    </nav>
+  );
+}
+
 function AdminLayout() {
   const { user, logout } = useAuth();
   const [open, setOpen] = useState(false);
@@ -241,12 +268,9 @@ function AdminLayout() {
       <aside className="hidden w-60 shrink-0 flex-col gap-6 border-r border-stone-200/80 bg-white px-3 py-5 md:sticky md:top-0 md:flex md:h-screen">
         {sidebar}
       </aside>
-      <header className="sticky top-0 z-30 flex items-center justify-between border-b border-stone-200/80 bg-white/90 px-4 py-2.5 backdrop-blur md:hidden">
-        <Brand small />
-        <div className="ml-auto mr-1 w-40"><MobileShopPicker /></div>
-        <button type="button" onClick={() => setOpen(true)} className="rounded-lg p-2 text-stone-700 hover:bg-stone-100" aria-expanded={open} aria-controls="mobile-nav" aria-label="Open menu">
-          <Menu size={22} />
-        </button>
+      <header className="sticky top-0 z-30 flex items-center gap-3 border-b border-stone-200/80 bg-white/95 px-4 py-2.5 backdrop-blur md:hidden">
+        <Link to="/" aria-label="Arihant home" className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-brand-900 font-display text-xl text-gold-300">A</Link>
+        <div className="min-w-0 flex-1"><MobileShopPicker /></div>
       </header>
       {/* Phone navigation: drawer over the page instead of pushing it down. */}
       {open && (
@@ -260,8 +284,9 @@ function AdminLayout() {
       )}
       <main className="min-w-0 flex-1">
         <OfflineBanner />
-        <div className="mx-auto max-w-6xl px-4 py-6 md:px-8 md:py-8"><Outlet /></div>
+        <div className="mx-auto max-w-6xl px-4 pb-28 pt-5 md:px-8 md:py-8"><Outlet /></div>
       </main>
+      <BottomNav onMore={() => setOpen(true)} moreOpen={open} />
     </div>
   );
 }

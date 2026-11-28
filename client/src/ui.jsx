@@ -1,4 +1,4 @@
-import { Children, createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { Children, cloneElement, createContext, isValidElement, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertTriangle, ArrowDown, ArrowLeft, ArrowUp, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, ChevronsUpDown, FileSpreadsheet, ImagePlus, Inbox, Loader2, RotateCw, X, XCircle,
@@ -17,7 +17,7 @@ const btn = {
 };
 // `icon` takes a lucide component, e.g. icon={Plus}
 export function Button({ variant = 'primary', className = '', to, icon: Icon, children, ...props }) {
-  const cls = `inline-flex h-9 items-center justify-center gap-1.5 rounded-lg px-3.5 text-sm font-medium transition-colors disabled:pointer-events-none disabled:opacity-50 ${btn[variant]} ${className}`;
+  const cls = `inline-flex h-10 items-center justify-center gap-1.5 rounded-lg px-3.5 sm:h-9 text-sm font-medium transition-colors disabled:pointer-events-none disabled:opacity-50 ${btn[variant]} ${className}`;
   const inner = <>{Icon && <Icon size={16} strokeWidth={2} aria-hidden="true" />}{children}</>;
   if (to) return <Link to={to} className={cls} {...props}>{inner}</Link>;
   return <button type="button" className={cls} {...props}>{inner}</button>;
@@ -90,7 +90,8 @@ export function Field({ label, hint, required, children, className = '' }) {
   );
 }
 
-export const Card = ({ className = '', ...p }) => <div className={`rounded-xl border border-stone-200/80 bg-white p-5 shadow-xs ${className}`} {...p} />;
+// Default padding unless the caller sets its own (two padding utilities would fight over CSS order).
+export const Card = ({ className = '', ...p }) => <div className={`rounded-xl border border-stone-200/80 bg-white shadow-xs ${/(^|\s)p[xy]?-/.test(className) ? '' : 'p-5'} ${className}`} {...p} />;
 
 export function Stat({ label, value, tone = 'brand', sub, icon: Icon }) {
   const tones = { brand: 'text-stone-900', red: 'text-sindoor', gold: 'text-gold-600' };
@@ -242,11 +243,30 @@ export function Modal({ title, onClose, children, wide }) {
  * head: strings, or { label, key, firstDir, align } for sortable columns.
  * sort/onSort come from useListQuery (spread `sortProps`). `footer` sits under the rows (pagination).
  */
-export function Table({ head, children, sort, onSort, footer }) {
+// On phones each row becomes a small card: the first cell is the title, the rest show "label  value".
+// Labels come from `head`, so pages don't repeat them. stack={false} keeps a real table (small inline tables).
+const labelOf = (h) => (typeof h === 'string' ? h : h?.label || '');
+function labelRow(row, labels, titleCol) {
+  if (!isValidElement(row)) return Array.isArray(row) ? row.map((r) => labelRow(r, labels, titleCol)) : row;
+  if (row.type !== 'tr') return row;
+  let i = 0;
+  const cells = Children.map(row.props.children, (cell) => {
+    if (!isValidElement(cell)) return cell;
+    const col = i;
+    const label = cell.props.colSpan ? '' : labels[i];
+    i += cell.props.colSpan || 1;
+    if (col === titleCol && !cell.props.colSpan) return cloneElement(cell, { 'data-title': '' });
+    return label ? cloneElement(cell, { 'data-label': label }) : cell;
+  });
+  return cloneElement(row, {}, cells);
+}
+
+export function Table({ head, children, sort, onSort, footer, stack = true, titleCol = 0 }) {
+  const labels = head.map(labelOf);
   return (
     <div className="overflow-hidden rounded-xl border border-stone-200/80 bg-white shadow-xs">
-      <div className="overflow-x-auto">
-        <table className="w-full text-left text-sm">
+      <div className={stack ? 'md:overflow-x-auto' : 'overflow-x-auto'}>
+        <table className={`w-full text-left text-sm ${stack ? 'stack-table' : ''}`}>
           <thead className="border-b border-stone-200 bg-stone-50/80 text-xs text-stone-500">
             <tr>
               {head.map((h, i) => {
@@ -274,7 +294,7 @@ export function Table({ head, children, sort, onSort, footer }) {
               })}
             </tr>
           </thead>
-          <tbody className="divide-y divide-stone-100">{children}</tbody>
+          <tbody className="divide-y divide-stone-100">{stack ? Children.map(children, (row) => labelRow(row, labels, titleCol)) : children}</tbody>
         </table>
       </div>
       {footer}

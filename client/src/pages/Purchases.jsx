@@ -36,7 +36,7 @@ export function PurchaseList() {
         <Table
           head={[{ label: 'Date', key: 'purchaseDate', firstDir: 'desc' }, { label: 'Purchase', key: 'purchaseNumber', firstDir: 'desc' }, 'Supplier', 'Parcel / LR', 'Received',
             { label: 'Amount', key: 'totalAmount', firstDir: 'desc' }, 'Paid', 'Balance', { label: 'Status', key: 'status' }]}
-          {...list.sortProps} footer={<Pagination {...list.pageProps} />}
+          titleCol={1} {...list.sortProps} footer={<Pagination {...list.pageProps} />}
         >
           {rows?.map((p) => {
             const got = p.items.reduce((s, i) => s + i.receivedQty + i.damagedQty, 0); // settled pieces, good + damaged
@@ -217,7 +217,7 @@ export function PurchaseForm() {
           )}
         </Card>
       </div>
-      <div className="sticky bottom-0 z-10 -mx-4 mt-4 border-t border-stone-200/80 bg-cream/95 px-4 py-3 backdrop-blur md:-mx-8 md:px-8">
+      <div className="sticky bottom-[calc(3.9rem+env(safe-area-inset-bottom))] z-10 md:bottom-0 -mx-4 mt-4 border-t border-stone-200/80 bg-cream/95 px-4 py-3 backdrop-blur md:-mx-8 md:px-8">
         <div className="flex flex-wrap items-center gap-3">
           <Button type="submit" disabled={busy} icon={busy ? Loader2 : undefined}>{busy ? 'Saving…' : id ? 'Save changes' : 'Create purchase'}</Button>
           <Button variant="ghost" to={back}>Cancel</Button>
